@@ -44,6 +44,7 @@ import { SnapshotReadAccessGuard } from '../guards/snapshot-read-access.guard'
 import { CustomHeaders } from '../../common/constants/header.constants'
 import { IsOrganizationAuthContext } from '../../common/decorators/auth-context.decorator'
 import { OrganizationAuthContext } from '../../common/interfaces/organization-auth-context.interface'
+import { SystemRole } from '../../user/enums/system-role.enum'
 import { RequiredOrganizationResourcePermissions } from '../../organization/decorators/required-organization-resource-permissions.decorator'
 import { OrganizationResourcePermission } from '../../organization/enums/organization-resource-permission.enum'
 import { OrganizationAuthContextGuard } from '../../organization/guards/organization-auth-context.guard'
@@ -181,8 +182,12 @@ export class SnapshotController {
     targetType: AuditTarget.SNAPSHOT,
     targetIdFromRequest: (req) => req.params.id,
   })
-  async removeSnapshot(@Param('id', ParseUUIDPipe) snapshotId: string): Promise<void> {
-    await this.snapshotService.removeSnapshot(snapshotId)
+  async removeSnapshot(
+    @IsOrganizationAuthContext() authContext: OrganizationAuthContext,
+    @Param('id', ParseUUIDPipe) snapshotId: string,
+  ): Promise<void> {
+    // 0G: a system admin may delete a general snapshot.
+    await this.snapshotService.removeSnapshot(snapshotId, authContext.role === SystemRole.ADMIN)
   }
 
   @Get()
