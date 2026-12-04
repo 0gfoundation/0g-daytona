@@ -4,6 +4,7 @@
  */
 
 import { SandboxClass } from '../sandbox/enums/sandbox-class.enum'
+import { parseSnapshotDeactivationTimeout } from '../sandbox/utils/snapshot-deactivation.util'
 
 const configuration = {
   production: process.env.NODE_ENV === 'production',
@@ -62,7 +63,14 @@ const configuration = {
     secure: process.env.SMTP_SECURE === 'true',
     from: process.env.SMTP_EMAIL_FROM || 'noreply@mail.daytona.io',
   },
+  // 0G: empty means no default snapshot: none is created, and a sandbox create
+  // must name its snapshot.
   defaultSnapshot: process.env.DEFAULT_SNAPSHOT,
+  // 0G: minutes an unused snapshot stays active in organizations without their
+  // own timeout; unset = Daytona's 14 days, 0 = never deactivated.
+  snapshotDeactivationTimeoutMinutes: parseSnapshotDeactivationTimeout(
+    process.env.SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES,
+  ),
   defaultSandboxClass: (process.env.DEFAULT_SANDBOX_CLASS || SandboxClass.CONTAINER) as SandboxClass,
   dashboardUrl: process.env.DASHBOARD_URL,
   // Default to empty string - dashboard will then hit '/api'

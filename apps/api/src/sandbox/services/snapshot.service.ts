@@ -416,7 +416,13 @@ export class SnapshotService {
     )
   }
 
-  async removeSnapshot(snapshotId: string) {
+  /**
+   * @param allowGeneral 0G: the caller is a system admin, who may delete a
+   * general snapshot. A system admin can already make it non-general and then
+   * delete it; this lets a deployment that dropped its default snapshot remove
+   * the one an earlier boot created.
+   */
+  async removeSnapshot(snapshotId: string, allowGeneral = false) {
     const snapshot = await this.snapshotRepository.findOne({
       where: { id: snapshotId },
     })
@@ -424,7 +430,7 @@ export class SnapshotService {
     if (!snapshot) {
       throw new NotFoundException(`Snapshot ${snapshotId} not found`)
     }
-    if (snapshot.general) {
+    if (snapshot.general && !allowGeneral) {
       throw new ForbiddenException('You cannot delete a general snapshot')
     }
 
