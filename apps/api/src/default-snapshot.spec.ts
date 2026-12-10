@@ -8,6 +8,29 @@ import { SandboxService } from './sandbox/services/sandbox.service'
 import { BadRequestError } from './exceptions/bad-request.exception'
 
 // 0G: a deployment may have no default snapshot (DEFAULT_SNAPSHOT empty).
+describe('DEFAULT_SNAPSHOT', () => {
+  const saved = process.env.DEFAULT_SNAPSHOT
+
+  afterEach(() => {
+    if (saved === undefined) {
+      delete process.env.DEFAULT_SNAPSHOT
+    } else {
+      process.env.DEFAULT_SNAPSHOT = saved
+    }
+  })
+
+  it.each([
+    ['   ', ''],
+    [' daytonaio/sandbox:0.5.0-slim ', 'daytonaio/sandbox:0.5.0-slim'],
+  ])('reads %p as %p', async (raw, expected) => {
+    process.env.DEFAULT_SNAPSHOT = raw
+    await jest.isolateModulesAsync(async () => {
+      const { configuration } = await import('./config/configuration')
+      expect(configuration.defaultSnapshot).toBe(expected)
+    })
+  })
+})
+
 describe('without a default snapshot', () => {
   it.each([[undefined], ['']])('creates none at boot (%p)', async (configured) => {
     const app = Object.create(AppService.prototype)

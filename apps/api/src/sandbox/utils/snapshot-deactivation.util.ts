@@ -3,44 +3,24 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 
-// 0G: how long an unused snapshot stays active is configurable.
-
-/** Daytona's timeout for organizations without their own: 14 days. */
-export const DEFAULT_SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES = 14 * 24 * 60
+// 0G: automatic deactivation of unused snapshots can be switched off.
 
 /**
- * Parses SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES: the timeout, in minutes, for
- * organizations without their own. Unset or blank keeps Daytona's 14 days;
- * 0 leaves their snapshots active. Anything else that is not a whole number
- * of minutes stops the API at startup.
+ * Parses SNAPSHOT_DEACTIVATION_ENABLED. Unset or blank keeps Daytona's
+ * behaviour; "false" switches the deactivation cron off. Anything else stops
+ * the API at startup, so a typo cannot leave deactivation on unnoticed.
+ *
+ * A switch, not a deployment-wide timeout: every organization has its own
+ * timeout (organization.snapshot_deactivation_timeout_minutes is NOT NULL,
+ * default 14 days), so a fallback timeout would never be read.
  */
-export function parseSnapshotDeactivationTimeout(raw: string | undefined): number {
-  if (raw === undefined || raw.trim() === '') {
-    return DEFAULT_SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES
+export function parseSnapshotDeactivationEnabled(raw: string | undefined): boolean {
+  const value = (raw ?? '').trim().toLowerCase()
+  if (value === '' || value === 'true') {
+    return true
   }
-  const value = raw.trim()
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
-    throw new Error(`SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES must be a whole number of minutes, got "${raw}"`)
+  if (value === 'false') {
+    return false
   }
-  return Number(value)
-}
-
-/**
- * The deactivation timeout as SQL over the joined `org` row. With a default of
- * 0, only organizations with their own timeout have one; the caller then
- * leaves out the others explicitly (`ownTimeoutOnly`) instead of relying on
- * comparisons with a NULL timeout being false.
- */
-export function snapshotDeactivationTimeoutSql(defaultMinutes: number): { timeout: string; ownTimeoutOnly: boolean } {
-  if (!Number.isSafeInteger(defaultMinutes) || defaultMinutes < 0) {
-    // Interpolated into SQL: only a whole number may get there.
-    throw new Error(`invalid default snapshot deactivation timeout: ${defaultMinutes}`)
-  }
-  if (defaultMinutes === 0) {
-    return { timeout: 'org."snapshot_deactivation_timeout_minutes"', ownTimeoutOnly: true }
-  }
-  return {
-    timeout: `COALESCE(org."snapshot_deactivation_timeout_minutes", ${defaultMinutes})`,
-    ownTimeoutOnly: false,
-  }
+  throw new Error(`SNAPSHOT_DEACTIVATION_ENABLED must be "true" or "false", got "${raw}"`)
 }

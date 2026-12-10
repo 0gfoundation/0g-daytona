@@ -48,10 +48,6 @@ import { SnapshotInfoResponse } from '@daytona/runner-api-client'
 import { SnapshotActivatedEvent } from '../events/snapshot-activated.event'
 import { TypedConfigService } from '../../config/typed-config.service'
 import { RegionType } from '../../region/enums/region-type.enum'
-import {
-  DEFAULT_SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES,
-  snapshotDeactivationTimeoutSql,
-} from '../utils/snapshot-deactivation.util'
 
 /** Fisher-Yates shuffle — uniform random permutation in O(n). */
 function shuffleArray<T>(array: T[]): T[] {
@@ -65,6 +61,7 @@ function shuffleArray<T>(array: T[]): T[] {
 
 const SYNC_AGAIN = 'sync-again'
 const DONT_SYNC_AGAIN = 'dont-sync-again'
+const DEFAULT_SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES = 14 * 24 * 60 // 14 days
 type SyncState = typeof SYNC_AGAIN | typeof DONT_SYNC_AGAIN
 const BASE_PROPAGATION_FACTOR = 1 / 3
 
@@ -1366,28 +1363,23 @@ export class SnapshotManager implements TrackableJobExecutions, OnApplicationShu
   @LogExecution('deactivate-old-snapshots')
   @WithInstrumentation()
   async deactivateOldSnapshots() {
+    // 0G: SNAPSHOT_DEACTIVATION_ENABLED=false keeps every snapshot active.
+    if (this.configService.get('snapshotDeactivationEnabled') === false) {
+      return
+    }
+
     const lockKey = 'deactivate-old-snapshots-lock'
     if (!(await this.redisLockProvider.lock(lockKey, 300))) {
       return
     }
 
     try {
-      // 0G: organizations without their own timeout get
-      // SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES; 0 leaves their snapshots active.
-      const { timeout, ownTimeoutOnly } = snapshotDeactivationTimeoutSql(
-        this.configService.get('snapshotDeactivationTimeoutMinutes') ?? DEFAULT_SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES,
-      )
-      const cutoff = `NOW() - INTERVAL '1 minute' * ${timeout}`
+      const cutoff = `NOW() - INTERVAL '1 minute' * COALESCE(org."snapshot_deactivation_timeout_minutes", ${DEFAULT_SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES})`
 
-      const query = this.snapshotRepository
+      const oldSnapshots = await this.snapshotRepository
         .createQueryBuilder('snapshot')
         .leftJoin('organization', 'org', `org."id" = snapshot."organizationId"`)
         .where('snapshot.general = false')
-      if (ownTimeoutOnly) {
-        query.andWhere('org."snapshot_deactivation_timeout_minutes" IS NOT NULL')
-      }
-
-      const oldSnapshots = await query
         .andWhere('snapshot.state = :snapshotState', { snapshotState: SnapshotState.ACTIVE })
         .andWhere(`(snapshot."lastUsedAt" IS NULL OR snapshot."lastUsedAt" < ${cutoff})`)
         .andWhere(`snapshot."createdAt" < ${cutoff}`)

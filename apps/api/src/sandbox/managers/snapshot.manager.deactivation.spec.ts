@@ -5,9 +5,9 @@
 
 import { SnapshotManager } from './snapshot.manager'
 
-// 0G: the deactivation cron's query with SNAPSHOT_DEACTIVATION_TIMEOUT_MINUTES.
+// 0G: SNAPSHOT_DEACTIVATION_ENABLED=false switches the deactivation cron off.
 describe('SnapshotManager.deactivateOldSnapshots', () => {
-  function run(configured: number | undefined) {
+  function manager(enabled: boolean | undefined) {
     const conditions: string[] = []
     const qb: any = {
       leftJoin: () => qb,
@@ -16,32 +16,28 @@ describe('SnapshotManager.deactivateOldSnapshots', () => {
       take: () => qb,
       getMany: async () => [],
     }
-    const manager = Object.create(SnapshotManager.prototype)
-    manager.activeJobs = new Set()
-    manager.logger = { debug: jest.fn(), log: jest.fn(), warn: jest.fn(), error: jest.fn() }
-    manager.redisLockProvider = { lock: async () => true, unlock: async () => undefined }
-    manager.configService = {
-      get: (key: string) => (key === 'snapshotDeactivationTimeoutMinutes' ? configured : undefined),
-    }
-    manager.snapshotRepository = { createQueryBuilder: () => qb }
-    return { conditions, done: manager.deactivateOldSnapshots().then(() => manager.logger.error) }
+    const m = Object.create(SnapshotManager.prototype)
+    m.activeJobs = new Set()
+    m.logger = { debug: jest.fn(), log: jest.fn(), warn: jest.fn(), error: jest.fn() }
+    m.redisLockProvider = { lock: jest.fn(async () => true), unlock: async () => undefined }
+    m.configService = { get: (key: string) => (key === 'snapshotDeactivationEnabled' ? enabled : undefined) }
+    m.snapshotRepository = { createQueryBuilder: jest.fn(() => qb) }
+    return { m, conditions }
   }
 
-  it('with 0, considers only organizations with their own timeout', async () => {
-    const { conditions, done } = run(0)
-    expect(await done).not.toHaveBeenCalled()
-    expect(conditions).toContain('org."snapshot_deactivation_timeout_minutes" IS NOT NULL')
-    expect(conditions.join('\n')).not.toContain('COALESCE')
+  it('when switched off, looks for nothing to deactivate', async () => {
+    const { m } = manager(false)
+    await m.deactivateOldSnapshots()
+    expect(m.logger.error).not.toHaveBeenCalled()
+    expect(m.redisLockProvider.lock).not.toHaveBeenCalled()
+    expect(m.snapshotRepository.createQueryBuilder).not.toHaveBeenCalled()
   })
 
-  it.each([
-    [20160, 20160],
-    [60, 60],
-    [undefined, 20160],
-  ])('with %p, falls back to %p minutes', async (configured, minutes) => {
-    const { conditions, done } = run(configured)
-    expect(await done).not.toHaveBeenCalled()
-    expect(conditions.join('\n')).toContain(`COALESCE(org."snapshot_deactivation_timeout_minutes", ${minutes})`)
-    expect(conditions).not.toContain('org."snapshot_deactivation_timeout_minutes" IS NOT NULL')
+  it.each([[true], [undefined]])('with %p, runs Daytona’s query unchanged', async (enabled) => {
+    const { m, conditions } = manager(enabled)
+    await m.deactivateOldSnapshots()
+    expect(m.logger.error).not.toHaveBeenCalled()
+    expect(m.snapshotRepository.createQueryBuilder).toHaveBeenCalled()
+    expect(conditions.join('\n')).toContain('COALESCE(org."snapshot_deactivation_timeout_minutes", 20160)')
   })
 })
