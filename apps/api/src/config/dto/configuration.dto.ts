@@ -176,7 +176,7 @@ export class ConfigurationDto {
   proxyToolboxUrl: string
 
   @ApiProperty({
-    description: 'Default snapshot for sandboxes',
+    description: 'Default snapshot for sandboxes; empty when the deployment has none',
     example: 'ubuntu:22.04',
   })
   @IsString()
@@ -260,7 +260,8 @@ export class ConfigurationDto {
     this.linkedAccountsEnabled = configService.get('oidc.managementApi.enabled')
     this.proxyTemplateUrl = configService.getOrThrow('proxy.templateUrl')
     this.proxyToolboxUrl = configService.getOrThrow('proxy.toolboxUrl')
-    this.defaultSnapshot = configService.getOrThrow('defaultSnapshot')
+    // 0G: a deployment may have no default snapshot.
+    this.defaultSnapshot = configService.get('defaultSnapshot') || ''
     this.dashboardUrl = configService.getOrThrow('dashboardUrl')
     this.maxAutoArchiveInterval = configService.getOrThrow('maxAutoArchiveInterval')
     this.maintananceMode = configService.getOrThrow('maintananceMode')
