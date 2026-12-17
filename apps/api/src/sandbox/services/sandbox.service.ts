@@ -491,7 +491,11 @@ export class SandboxService {
       let snapshotIdOrName = createSandboxDto.snapshot
 
       if (!createSandboxDto.snapshot?.trim()) {
-        snapshotIdOrName = this.configService.getOrThrow('defaultSnapshot')
+        snapshotIdOrName = this.configService.get('defaultSnapshot')
+        if (!snapshotIdOrName) {
+          // 0G: a deployment without a default snapshot needs one named.
+          throw new BadRequestError('Specify a snapshot: this deployment has no default snapshot')
+        }
       }
 
       const snapshotFilter: FindOptionsWhere<Snapshot>[] = [

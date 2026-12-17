@@ -1363,6 +1363,11 @@ export class SnapshotManager implements TrackableJobExecutions, OnApplicationShu
   @LogExecution('deactivate-old-snapshots')
   @WithInstrumentation()
   async deactivateOldSnapshots() {
+    // 0G: SNAPSHOT_DEACTIVATION_ENABLED=false keeps every snapshot active.
+    if (this.configService.get('snapshotDeactivationEnabled') === false) {
+      return
+    }
+
     const lockKey = 'deactivate-old-snapshots-lock'
     if (!(await this.redisLockProvider.lock(lockKey, 300))) {
       return

@@ -314,21 +314,24 @@ Admin user created with API key: ${value}
   }
 
   private async initializeDefaultSnapshot(): Promise<void> {
+    // 0G: with DEFAULT_SNAPSHOT empty there is none to create. One an earlier
+    // boot created stays until a system admin deletes it.
+    const defaultSnapshot = this.configService.get('defaultSnapshot')
+    if (!defaultSnapshot) {
+      this.logger.log('No default snapshot configured')
+      return
+    }
+
     const adminPersonalOrg = await this.organizationService.findPersonal(DAYTONA_ADMIN_USER_ID)
 
     try {
-      const existingSnapshot = await this.snapshotService.getSnapshotByName(
-        this.configService.getOrThrow('defaultSnapshot'),
-        adminPersonalOrg.id,
-      )
+      const existingSnapshot = await this.snapshotService.getSnapshotByName(defaultSnapshot, adminPersonalOrg.id)
       if (existingSnapshot) {
         return
       }
     } catch {
       this.logger.log('Default snapshot not found, creating...')
     }
-
-    const defaultSnapshot = this.configService.getOrThrow('defaultSnapshot')
 
     await this.snapshotService.createFromPull(
       adminPersonalOrg,
