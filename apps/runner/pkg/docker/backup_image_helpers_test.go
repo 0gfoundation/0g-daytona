@@ -30,6 +30,7 @@ func newTestDockerClient(t *testing.T, api client.APIClient) (*DockerClient, *by
 		logger:          logger,
 	}
 	d.backupImageRemoveTimeout = 2 * time.Second
+	d.backupTimeoutMin = 60
 	return d, &buf
 }
 

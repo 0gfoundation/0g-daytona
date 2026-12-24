@@ -6,6 +6,7 @@ package docker
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -52,6 +53,21 @@ type fakeApiClient struct {
 	pullCalls      int
 	pushCalls      map[string]int
 	defaultPullErr error
+	hangPush       map[string]*hangPushState
+}
+
+type hangPushState struct {
+	calls    int
+	ready    chan struct{}
+	released chan struct{}
+}
+
+func (f *fakeApiClient) hangPushUntil(ref string, calls int) (chan struct{}, func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	state := &hangPushState{calls: calls, ready: make(chan struct{}), released: make(chan struct{})}
+	f.hangPush[ref] = state
+	return state.ready, func() { close(state.released) }
 }
 
 func newFakeApiClient(t *testing.T) *fakeApiClient {
@@ -63,6 +79,7 @@ func newFakeApiClient(t *testing.T) *fakeApiClient {
 		nextPullErr:  map[string][]error{},
 		removeBlock:  map[string]chan struct{}{},
 		pushCalls:    map[string]int{},
+		hangPush:     map[string]*hangPushState{},
 	}
 }
 
@@ -181,6 +198,9 @@ func (f *fakeApiClient) ContainerRemove(ctx context.Context, id string, options 
 }
 
 func (f *fakeApiClient) ContainerCommit(ctx context.Context, id string, options container.CommitOptions) (container.CommitResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return container.CommitResponse{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if _, ok := f.containers[id]; !ok {
@@ -218,6 +238,9 @@ func (f *fakeApiClient) ImageList(ctx context.Context, options image.ListOptions
 }
 
 func (f *fakeApiClient) ImagePush(ctx context.Context, ref string, options image.PushOptions) (io.ReadCloser, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	f.pushCalls[ref]++
 	script, ok := f.nextPushErrs[ref]
@@ -232,6 +255,20 @@ func (f *fakeApiClient) ImagePush(ctx context.Context, ref string, options image
 		}
 	} else {
 		body = fmt.Sprintf(`{"status":"Pushed","id":"%s"}`, ref)
+	}
+	hang, hangActive := f.hangPush[ref]
+	if hangActive && hang.calls > 0 {
+		hang.calls--
+		ready := hang.ready
+		released := hang.released
+		f.mu.Unlock()
+		close(ready)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-released:
+			return nil, errors.New("push interrupted")
+		}
 	}
 	f.mu.Unlock()
 	if err != nil {

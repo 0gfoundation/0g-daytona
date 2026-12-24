@@ -172,12 +172,17 @@ func run() int {
 		GpuEnabled:                   cfg.GpuEnabled,
 		MountKvmToAndroidSandbox:     cfg.MountKvmToAndroidSandbox,
 		PidsLimit:                    cfg.SandboxPidsLimit,
+		BackupImageRemoveTimeout:     10 * time.Minute,
+		BackupImageSweepInterval:     cfg.BackupImageSweepInterval,
+		BackupImageRegistryTimeout:   10 * time.Second,
 		SandboxEnvDir:                cfg.SandboxEnvDir,
 	})
 	if err != nil {
 		logger.Error("Error creating Docker client wrapper", "error", err)
 		return 2
 	}
+
+	dockerClient.StartBackupImageSweep(ctx)
 
 	// Start Docker events monitor
 	monitorOpts := docker.MonitorOptions{

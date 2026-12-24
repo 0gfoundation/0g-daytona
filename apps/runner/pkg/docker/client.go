@@ -48,9 +48,10 @@ type DockerClientConfig struct {
 	GpuEnabled                   bool
 	MountKvmToAndroidSandbox     bool
 	// 0G: limit on each sandbox's processes and threads; 0 leaves it unset.
-	PidsLimit                int64
-	BackupImageRemoveTimeout time.Duration
-	BackupImageSweepInterval time.Duration
+	PidsLimit                  int64
+	BackupImageRemoveTimeout   time.Duration
+	BackupImageSweepInterval   time.Duration
+	BackupImageRegistryTimeout time.Duration
 	// 0G: directory of the per-sandbox environment directories mounted at
 	// sandboxusage.EnvMountPath; "" mounts none.
 	SandboxEnvDir string
@@ -81,6 +82,10 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 
 	if config.BackupImageRemoveTimeout <= 0 {
 		config.BackupImageRemoveTimeout = 10 * time.Minute
+	}
+
+	if config.BackupImageRegistryTimeout <= 0 {
+		config.BackupImageRegistryTimeout = 10 * time.Second
 	}
 
 	if config.BackupTimeoutMin <= 0 {
@@ -182,6 +187,10 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 		mountKvmToAndroidSandbox:     config.MountKvmToAndroidSandbox,
 		pidsLimit:                    config.PidsLimit,
 		sandboxEnvDir:                config.SandboxEnvDir,
+		backupImageRemoveTimeout:     config.BackupImageRemoveTimeout,
+		backupImageSweepInterval:     config.BackupImageSweepInterval,
+		backupImageRegistryTimeout:   config.BackupImageRegistryTimeout,
+		backupImageLocks:             map[string]*sync.Mutex{},
 	}, nil
 }
 
