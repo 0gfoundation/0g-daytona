@@ -139,11 +139,13 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 	}
 
 	releaseBackupImageLock := d.acquireBackupImageLockCtx(ctx, sandboxDto.Id)
-	defer func() {
+	releaseBackupImageLockOnce := func() {
 		if releaseBackupImageLock != nil {
 			releaseBackupImageLock()
+			releaseBackupImageLock = nil
 		}
-	}()
+	}
+	defer releaseBackupImageLockOnce()
 
 	image, err := d.PullImage(ctx, sandboxDto.Snapshot, sandboxDto.Registry, &sandboxDto.Id)
 	if err != nil {
@@ -199,6 +201,7 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 		Architecture: "amd64",
 		OS:           "linux",
 	}, sandboxDto.Id)
+	releaseBackupImageLockOnce()
 	if err != nil {
 		// Container already exists and is being created by another process
 		if errdefs.IsConflict(err) {

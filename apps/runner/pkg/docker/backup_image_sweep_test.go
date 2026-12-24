@@ -68,7 +68,7 @@ func TestSweepKeepsImageWhenRepositoryUnknown(t *testing.T) {
 	if !api.imagePresent(ref) {
 		t.Errorf("image with no registry copy must be kept")
 	}
-	if !strings.Contains(buf.String(), "backup image sweep") {
+	if !strings.Contains(buf.String(), "Backup image sweep finished") {
 		t.Errorf("sweep must end with one log line, got: %s", buf.String())
 	}
 }
@@ -189,7 +189,7 @@ func TestSweepSkipsBusyLockedImage(t *testing.T) {
 	api.addImage(ref, 2048, ref)
 	d, _ := newSweepClient(t, api)
 
-	release := d.holdBackupImageLockForTest(testSandboxId)
+	release := d.acquireBackupImageLockCtx(context.Background(), testSandboxId)
 	d.sweepBackupImages(context.Background())
 	release()
 

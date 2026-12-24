@@ -105,8 +105,8 @@ func (d *DockerClient) sweepBackupImages(ctx context.Context) {
 		}
 		seen[img.ID] = true
 		stats.lookedAt++
-		release := d.acquireBackupImageLock(sandboxId, 0)
-		if release == nil {
+		lock := d.backupImageLock(sandboxId)
+		if !lock.TryLock() {
 			stats.skippedBusy++
 			continue
 		}
@@ -122,7 +122,7 @@ func (d *DockerClient) sweepBackupImages(ctx context.Context) {
 				stats.removed++
 				stats.removedBytes += img.Size
 				d.backupImageVerdictsStore(sandboxId, "")
-				release()
+				lock.Unlock()
 				continue
 			}
 		}
@@ -134,7 +134,7 @@ func (d *DockerClient) sweepBackupImages(ctx context.Context) {
 			stats.keptUnclear++
 			d.backupImageVerdictsStore(sandboxId, "unclear")
 		}
-		release()
+		lock.Unlock()
 	}
 
 	d.logger.InfoContext(ctx, "Backup image sweep finished",

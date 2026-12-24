@@ -5,20 +5,11 @@ package docker
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 )
-
-type lockTimeoutError struct{ sandboxId string }
-
-func (e lockTimeoutError) Error() string {
-	return "timed out waiting for the backup image lock of sandbox " + e.sandboxId
-}
-
-func errLockTimeout(sandboxId string) error {
-	return lockTimeoutError{sandboxId}
-}
 
 const backupRepoPrefix = "backup-"
 
@@ -75,10 +66,6 @@ func (d *DockerClient) backupImageLock(sandboxId string) *sync.Mutex {
 	return mu
 }
 
-func (d *DockerClient) acquireBackupImageLock(sandboxId string, wait time.Duration) func() {
-	return d.acquireBackupImageLockCtx(context.Background(), sandboxId)
-}
-
 func (d *DockerClient) acquireBackupImageLockCtx(ctx context.Context, sandboxId string) func() {
 	mu := d.backupImageLock(sandboxId)
 	if mu.TryLock() {
@@ -98,14 +85,10 @@ func (d *DockerClient) acquireBackupImageLockCtx(ctx context.Context, sandboxId 
 	}
 }
 
-func (d *DockerClient) holdBackupImageLockForTest(sandboxId string) func() {
-	return d.acquireBackupImageLock(sandboxId, 0)
-}
-
 func (d *DockerClient) removeBackupImage(ctx context.Context, sandboxId, imageRef string) error {
 	release := d.acquireBackupImageLockCtx(ctx, sandboxId)
 	if release == nil {
-		return errLockTimeout(sandboxId)
+		return fmt.Errorf("timed out waiting for the backup image lock of sandbox %s", sandboxId)
 	}
 	defer release()
 	return d.removeBackupImageLocked(ctx, sandboxId, imageRef)

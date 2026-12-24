@@ -145,7 +145,7 @@ func TestDestroyKeepsImageWhileRestoreUnderWay(t *testing.T) {
 	api.addImage(testBackupRef, 4096, testBackupRef)
 	d, _ := newTestDockerClient(t, api)
 
-	release := d.holdBackupImageLockForTest(testSandboxId)
+	release := d.acquireBackupImageLockCtx(context.Background(), testSandboxId)
 
 	if err := d.Destroy(context.Background(), testSandboxId); err != nil {
 		t.Fatalf("Destroy failed: %v", err)

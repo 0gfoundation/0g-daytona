@@ -62,11 +62,10 @@ func (d *DockerClient) createBackup(containerId string, backupDto dto.CreateBack
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(d.backupTimeoutMin)*time.Minute)
 
 	defer func() {
-		backupContext, ok := backup_context_map.Get(containerId)
-		if ok {
-			backupContext.cancel()
+		cancel()
+		if backupContext, ok := backup_context_map.Get(containerId); ok && backupContext.ctx == ctx {
+			backup_context_map.Remove(containerId)
 		}
-		backup_context_map.Remove(containerId)
 	}()
 
 	backup_context_map.Set(containerId, backupContext{ctx, cancel})
@@ -77,6 +76,29 @@ func (d *DockerClient) createBackup(containerId string, backupDto dto.CreateBack
 	}
 
 	releaseLock := d.acquireBackupImageLockCtx(ctx, containerId)
+	if releaseLock == nil {
+		err := ctx.Err()
+		if errors.Is(err, context.DeadlineExceeded) {
+			d.logger.ErrorContext(ctx, "Backup timed out waiting for the backup image lock", "containerId", containerId)
+			cacheErr := d.backupInfoCache.SetBackupState(ctx, containerId, enums.BackupStateFailed, backupDto.Snapshot, err)
+			if cacheErr != nil {
+				d.logger.DebugContext(ctx, "Failed to update backup info", "error", cacheErr)
+			}
+			return err
+		}
+		d.logger.InfoContext(ctx, "Backup canceled while waiting for the backup image lock", "containerId", containerId)
+		cacheErr := d.backupInfoCache.SetBackupState(ctx, containerId, enums.BackupStateNone, backupDto.Snapshot, nil)
+		if cacheErr != nil {
+			d.logger.DebugContext(ctx, "Failed to update backup info", "error", cacheErr)
+		}
+		return err
+	}
+
+	cacheErr = d.backupInfoCache.SetBackupState(ctx, containerId, enums.BackupStateInProgress, backupDto.Snapshot, nil)
+	if cacheErr != nil {
+		d.logger.DebugContext(ctx, "Failed to update backup info", "error", cacheErr)
+	}
+
 	committed := false
 	defer func() {
 		if committed {
