@@ -28,6 +28,26 @@ func TestBackupImageGaugesAbsence(t *testing.T) {
 	if got := testutil.CollectAndCount(backupImagesBytes); got != 0 {
 		t.Errorf("backup image bytes gauge must be absent before the first sweep, got %d series", got)
 	}
+
+	reg := newTestRegistry(t)
+	reg.setRepo("daytona/backup-"+testSandboxId, &testRegistryRepo{deleted: true})
+	api := newFakeApiClient(t)
+	nothingRef := sweepBackupRef(reg, testSandboxId, newestTag)
+	api.addImage(nothingRef, 8, nothingRef)
+	d, _ := newSweepClient(t, api)
+
+	api.mu.Lock()
+	delete(api.images, nothingRef)
+	api.mu.Unlock()
+
+	d.sweepBackupImages(context.Background())
+
+	if got := testutil.CollectAndCount(backupImages); got != 0 {
+		t.Errorf("a sweep with no backup images must not create series, got %d", got)
+	}
+	if got := testutil.CollectAndCount(backupImagesBytes); got != 0 {
+		t.Errorf("a sweep with no backup images must not create bytes series, got %d", got)
+	}
 }
 
 func TestBackupImageGaugesFourStatesAfterOneSweep(t *testing.T) {

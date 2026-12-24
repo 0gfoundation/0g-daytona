@@ -144,7 +144,7 @@ func TestSweepKeepsImageWhenContainerAppears(t *testing.T) {
 	api := newFakeApiClient(t)
 	ref := sweepBackupRef(reg, testSandboxId, newestTag)
 	api.addImage(ref, 2048, ref)
-	d, _ := newSweepClient(t, api)
+	d, buf := newSweepClient(t, api)
 
 	reg.mu.Lock()
 	repo := reg.repos["daytona/backup-"+testSandboxId]
@@ -157,6 +157,9 @@ func TestSweepKeepsImageWhenContainerAppears(t *testing.T) {
 
 	if !api.imagePresent(ref) {
 		t.Errorf("image must stay when a container starts using it during the sweep")
+	}
+	if !strings.Contains(buf.String(), "skippedInUse=1") {
+		t.Errorf("log must count the image taken up again: %s", buf.String())
 	}
 }
 
