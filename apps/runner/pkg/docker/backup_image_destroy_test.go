@@ -234,3 +234,20 @@ func TestDestroyJudgesBackupImageOfAlreadyDestroyedSandbox(t *testing.T) {
 		t.Errorf("once no container holds it, the image must go at the next sweep")
 	}
 }
+
+func TestBackupImageSandboxId(t *testing.T) {
+	if id, ok := backupImageSandboxId(testBackupRef); !ok || id != testSandboxId {
+		t.Errorf("backupImageSandboxId(%q) = (%q, %v), want (%q, true)", testBackupRef, id, ok, testSandboxId)
+	}
+	notBackup := []string{
+		"registry:6000/daytona/daytona-snap:latest",
+		"registry:6000/daytona/backup-not-a-uuid:latest",
+		"daytona-snap",
+		"",
+	}
+	for _, ref := range notBackup {
+		if _, ok := backupImageSandboxId(ref); ok {
+			t.Errorf("backupImageSandboxId(%q) must not be a backup image", ref)
+		}
+	}
+}
