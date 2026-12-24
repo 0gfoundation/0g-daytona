@@ -6,6 +6,7 @@ package docker
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func TestSecondCreateBackupReplacesAHangingOne(t *testing.T) {
 func TestCreateBackupWithoutLockCommitsNothing(t *testing.T) {
 	api := newFakeApiClient(t)
 	api.addContainer(testSandboxId, stoppedContainer("registry:6000/daytona/daytona-snap:latest"))
-	d, _ := newTestDockerClient(t, api)
+	d, secondBuf := newTestDockerClient(t, api)
 	d.backupTimeoutMin = 0
 
 	release := d.acquireBackupImageLockCtx(context.Background(), testSandboxId)
@@ -82,6 +83,9 @@ func TestCreateBackupWithoutLockCommitsNothing(t *testing.T) {
 	err := d.CreateBackup(context.Background(), testSandboxId, backupTestBackupDto())
 	if err == nil {
 		t.Fatal("expected an error when the lock is held and the backup times out")
+	}
+	if !strings.Contains(secondBuf.String(), "waiting for the backup image lock") {
+		t.Errorf("the backup must report it gave up on the lock: %s", secondBuf.String())
 	}
 
 	if api.imagePresent(testBackupRef) {

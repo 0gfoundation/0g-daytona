@@ -17,7 +17,7 @@ import (
 func (d *DockerClient) PushImage(ctx context.Context, imageName string, reg *dto.RegistryDTO) error {
 	d.logger.InfoContext(ctx, "Pushing image", "imageName", imageName)
 
-	return retryUntilBudget(
+	err := retryUntilBudget(
 		ctx,
 		d.pushRetryInterval,
 		d.pushRetryBudget,
@@ -44,4 +44,11 @@ func (d *DockerClient) PushImage(ctx context.Context, imageName string, reg *dto
 			return jsonmessage.DisplayJSONMessagesStream(responseBody, io.Writer(&log.DebugLogWriter{}), 0, true, nil)
 		},
 	)
+	if err != nil {
+		return err
+	}
+
+	d.logger.InfoContext(ctx, "Image pushed successfully", "imageName", imageName)
+
+	return nil
 }

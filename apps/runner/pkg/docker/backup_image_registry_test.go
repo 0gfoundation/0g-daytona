@@ -107,7 +107,7 @@ func (r *testRegistry) serveTagsList(w http.ResponseWriter, req *http.Request, r
 		return
 	}
 	if hang {
-		time.Sleep(750 * time.Millisecond)
+		time.Sleep(2 * time.Second)
 	}
 	if req.Method != http.MethodGet {
 		w.WriteHeader(http.StatusMethodNotAllowed)
