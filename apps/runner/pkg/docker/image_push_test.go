@@ -142,9 +142,13 @@ func TestPushImageGivesUpAfterBudget(t *testing.T) {
 func TestPushImageContextEndsWhileWaiting(t *testing.T) {
 	api := newFakeApiClient(t)
 	d, _ := newTestDockerClient(t, api)
-	d.pushRetryInterval = 10 * time.Millisecond
+	d.pushRetryInterval = 100 * time.Millisecond
 	d.pushRetryBudget = 5 * time.Second
-	pushStarted, release := api.hangPushUntil(testBackupRef, 1)
+	script := make([]error, 0, 8)
+	for i := 0; i < 8; i++ {
+		script = append(script, errors.New("unknown: Method not allowed"))
+	}
+	api.setPushScript(testBackupRef, script)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -152,13 +156,8 @@ func TestPushImageContextEndsWhileWaiting(t *testing.T) {
 		done <- d.PushImage(ctx, testBackupRef, nil)
 	}()
 
-	select {
-	case <-pushStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("push never started")
-	}
+	waitForResult(t, func() bool { return api.pushCallCount(testBackupRef) >= 1 }, "first push attempt")
 	cancel()
-	defer release()
 
 	select {
 	case err := <-done:
@@ -166,7 +165,7 @@ func TestPushImageContextEndsWhileWaiting(t *testing.T) {
 			t.Errorf("expected context.Canceled at once, got %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("push did not return when the context ended")
+		t.Fatal("push did not return when the context ended during the wait")
 	}
 }
 
