@@ -42,16 +42,34 @@ func (d *DockerClient) PullImage(ctx context.Context, imageName string, reg *dto
 		defer d.pullTracker.Remove(*sandboxId)
 	}
 
-	responseBody, err := d.apiClient.ImagePull(ctx, imageName, image.PullOptions{
-		RegistryAuth: getRegistryAuth(reg),
-		Platform:     "linux/amd64",
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer responseBody.Close()
+	err := retryUntilBudget(
+		ctx,
+		d.pullRetryInterval,
+		d.pullRetryBudget,
+		isRegistryUnreachable,
+		func(pullErr error) {
+			d.logger.WarnContext(ctx, "The registry is not reachable for the pull, waiting to retry", "imageName", imageName, "interval", d.pullRetryInterval, "budget", d.pullRetryBudget, "error", pullErr)
+		},
+		func(attempts int, gaveUp bool) {
+			if gaveUp {
+				d.logger.ErrorContext(ctx, "Pulling image gave up while the registry was not reachable", "imageName", imageName, "attempts", attempts)
+				return
+			}
+			d.logger.InfoContext(ctx, "Image pulled after waiting for the registry", "imageName", imageName, "attempts", attempts)
+		},
+		func() error {
+			responseBody, err := d.apiClient.ImagePull(ctx, imageName, image.PullOptions{
+				RegistryAuth: getRegistryAuth(reg),
+				Platform:     "linux/amd64",
+			})
+			if err != nil {
+				return err
+			}
+			defer responseBody.Close()
 
-	err = jsonmessage.DisplayJSONMessagesStream(responseBody, io.Writer(&log.DebugLogWriter{}), 0, true, nil)
+			return jsonmessage.DisplayJSONMessagesStream(responseBody, io.Writer(&log.DebugLogWriter{}), 0, true, nil)
+		},
+	)
 	if err != nil {
 		return nil, err
 	}

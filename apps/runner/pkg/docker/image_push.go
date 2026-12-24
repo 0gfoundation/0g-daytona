@@ -17,20 +17,31 @@ import (
 func (d *DockerClient) PushImage(ctx context.Context, imageName string, reg *dto.RegistryDTO) error {
 	d.logger.InfoContext(ctx, "Pushing image", "imageName", imageName)
 
-	responseBody, err := d.apiClient.ImagePush(ctx, imageName, image.PushOptions{
-		RegistryAuth: getRegistryAuth(reg),
-	})
-	if err != nil {
-		return err
-	}
-	defer responseBody.Close()
+	return retryUntilBudget(
+		ctx,
+		d.pushRetryInterval,
+		d.pushRetryBudget,
+		isRegistryNotNow,
+		func(err error) {
+			d.logger.WarnContext(ctx, "The registry is not ready for the push, waiting to retry", "imageName", imageName, "interval", d.pushRetryInterval, "budget", d.pushRetryBudget, "error", err)
+		},
+		func(attempts int, gaveUp bool) {
+			if gaveUp {
+				d.logger.ErrorContext(ctx, "Pushing image gave up after waiting for the registry", "imageName", imageName, "attempts", attempts)
+				return
+			}
+			d.logger.InfoContext(ctx, "Image pushed after waiting for the registry", "imageName", imageName, "attempts", attempts)
+		},
+		func() error {
+			responseBody, err := d.apiClient.ImagePush(ctx, imageName, image.PushOptions{
+				RegistryAuth: getRegistryAuth(reg),
+			})
+			if err != nil {
+				return err
+			}
+			defer responseBody.Close()
 
-	err = jsonmessage.DisplayJSONMessagesStream(responseBody, io.Writer(&log.DebugLogWriter{}), 0, true, nil)
-	if err != nil {
-		return err
-	}
-
-	d.logger.InfoContext(ctx, "Image pushed successfully", "imageName", imageName)
-
-	return nil
+			return jsonmessage.DisplayJSONMessagesStream(responseBody, io.Writer(&log.DebugLogWriter{}), 0, true, nil)
+		},
+	)
 }

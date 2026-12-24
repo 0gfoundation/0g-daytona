@@ -104,7 +104,7 @@ func (d *DockerClient) createBackup(containerId string, backupDto dto.CreateBack
 		if committed {
 			removeCtx, cancelRemove := context.WithTimeout(context.Background(), d.backupImageRemoveTimeout)
 			defer cancelRemove()
-			if err := d.removeBackupImageLocked(removeCtx, containerId, backupDto.Snapshot); err != nil {
+			if _, err := d.removeBackupImageLocked(removeCtx, containerId, backupDto.Snapshot); err != nil {
 				d.logger.ErrorContext(removeCtx, "Error removing committed backup image", "image", backupDto.Snapshot, "error", err)
 			}
 		}

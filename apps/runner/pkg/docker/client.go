@@ -52,6 +52,10 @@ type DockerClientConfig struct {
 	BackupImageRemoveTimeout   time.Duration
 	BackupImageSweepInterval   time.Duration
 	BackupImageRegistryTimeout time.Duration
+	PushRetryInterval          time.Duration
+	PushRetryBudget            time.Duration
+	PullRetryInterval          time.Duration
+	PullRetryBudget            time.Duration
 	// 0G: directory of the per-sandbox environment directories mounted at
 	// sandboxusage.EnvMountPath; "" mounts none.
 	SandboxEnvDir string
@@ -86,6 +90,19 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 
 	if config.BackupImageRegistryTimeout <= 0 {
 		config.BackupImageRegistryTimeout = 10 * time.Second
+	}
+
+	if config.PushRetryInterval <= 0 {
+		config.PushRetryInterval = 15 * time.Second
+	}
+	if config.PushRetryBudget <= 0 {
+		config.PushRetryBudget = 15 * time.Minute
+	}
+	if config.PullRetryInterval <= 0 {
+		config.PullRetryInterval = 2 * time.Second
+	}
+	if config.PullRetryBudget <= 0 {
+		config.PullRetryBudget = 30 * time.Second
 	}
 
 	if config.BackupTimeoutMin <= 0 {
@@ -190,6 +207,10 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 		backupImageRemoveTimeout:     config.BackupImageRemoveTimeout,
 		backupImageSweepInterval:     config.BackupImageSweepInterval,
 		backupImageRegistryTimeout:   config.BackupImageRegistryTimeout,
+		pushRetryInterval:            config.PushRetryInterval,
+		pushRetryBudget:              config.PushRetryBudget,
+		pullRetryInterval:            config.PullRetryInterval,
+		pullRetryBudget:              config.PullRetryBudget,
 		backupImageLocks:             map[string]*sync.Mutex{},
 	}, nil
 }
@@ -255,7 +276,6 @@ type DockerClient struct {
 	backupImageRemoveTimeout     time.Duration
 	backupImageSweepInterval     time.Duration
 	backupImageRegistryTimeout   time.Duration
-	backupImageSweepOnce         bool
 	pushRetryInterval            time.Duration
 	pushRetryBudget              time.Duration
 	pullRetryInterval            time.Duration

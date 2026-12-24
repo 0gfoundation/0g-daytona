@@ -104,10 +104,6 @@ func GetConfig() (*Config, error) {
 		return nil, fmt.Errorf("BACKUP_IMAGE_SWEEP_INTERVAL must be 0 or at least 10m, got %s", d)
 	}
 
-	if d := config.BackupImageSweepInterval; d != 0 && d < 10*time.Minute {
-		return nil, fmt.Errorf("BACKUP_IMAGE_SWEEP_INTERVAL must be 0 or at least 10m, got %s", d)
-	}
-
 	// 0G: bind-mounted into sandboxes by path. Docker reads a source that is
 	// not absolute as a volume name, and ':' separates a bind's fields.
 	if d := config.SandboxEnvDir; d != "" && (!filepath.IsAbs(d) || strings.Contains(d, ":") || filepath.Clean(d) == "/") {

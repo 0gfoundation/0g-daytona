@@ -40,6 +40,7 @@ type backupImageSweepStats struct {
 	keptNoCopy   int
 	keptUnclear  int
 	skippedBusy  int
+	skippedInUse int
 }
 
 func (d *DockerClient) StartBackupImageSweep(ctx context.Context) {
@@ -110,14 +111,21 @@ func (d *DockerClient) sweepBackupImages(ctx context.Context) {
 			stats.skippedBusy++
 			continue
 		}
-		verdict := d.registryHasUsableCopy(ctx, ref)
+		verdict, newestRegistryTag := d.registryHasUsableCopy(ctx, ref)
+		if verdict == backupCopyComplete && newestRegistryTag < backupTagOfRef(ref) {
+			verdict = backupUnclear
+		}
 		if verdict == backupCopyComplete || verdict == backupRepositoryEmpty {
 			removeCtx, cancel := context.WithTimeout(ctx, d.backupImageRemoveTimeout)
-			removeErr := d.removeBackupImageLocked(removeCtx, sandboxId, ref)
+			removed, removeErr := d.removeBackupImageLocked(removeCtx, sandboxId, ref)
 			cancel()
 			if removeErr != nil {
 				d.logger.WarnContext(ctx, "Backup image sweep failed to remove a leftover image", "sandboxId", sandboxId, "image", ref, "error", removeErr)
 				verdict = backupUnclear
+			} else if !removed {
+				stats.skippedInUse++
+				lock.Unlock()
+				continue
 			} else {
 				stats.removed++
 				stats.removedBytes += img.Size
@@ -144,6 +152,7 @@ func (d *DockerClient) sweepBackupImages(ctx context.Context) {
 		"keptNoCopy", stats.keptNoCopy,
 		"keptUnclear", stats.keptUnclear,
 		"skippedBusy", stats.skippedBusy,
+		"skippedInUse", stats.skippedInUse,
 	)
 }
 
@@ -199,37 +208,44 @@ type registryManifestBody struct {
 	} `json:"manifests"`
 }
 
-func (d *DockerClient) registryHasUsableCopy(ctx context.Context, imageRef string) backupRegistryVerdict {
+func backupTagOfRef(imageRef string) string {
+	if idx := strings.LastIndex(imageRef, ":"); idx > strings.LastIndex(imageRef, "/") {
+		return imageRef[idx+1:]
+	}
+	return ""
+}
+
+func (d *DockerClient) registryHasUsableCopy(ctx context.Context, imageRef string) (backupRegistryVerdict, string) {
 	askCtx, cancel := context.WithTimeout(ctx, d.backupImageRegistryTimeout)
 	defer cancel()
 	base, repo, ok := registryRefParts(imageRef)
 	if !ok {
-		return backupUnclear
+		return backupUnclear, ""
 	}
 	client := &http.Client{}
 
 	status, body, err := registryRequest(askCtx, client, http.MethodGet, base+"/v2/"+repo+"/tags/list", "", nil)
 	if err != nil {
-		return backupUnclear
+		return backupUnclear, ""
 	}
 	switch {
 	case status == http.StatusNotFound:
-		return backupNoCopy
+		return backupNoCopy, ""
 	case status != http.StatusOK:
-		return backupUnclear
+		return backupUnclear, ""
 	}
 	var tagsResponse struct {
 		Tags []string `json:"tags"`
 	}
 	if err := json.Unmarshal(body, &tagsResponse); err != nil {
-		return backupUnclear
+		return backupUnclear, ""
 	}
 	if len(tagsResponse.Tags) == 0 {
-		return backupRepositoryEmpty
+		return backupRepositoryEmpty, ""
 	}
 	sort.Strings(tagsResponse.Tags)
 	newest := tagsResponse.Tags[len(tagsResponse.Tags)-1]
-	return d.registryManifestComplete(askCtx, client, base, repo, newest)
+	return d.registryManifestComplete(askCtx, client, base, repo, newest), newest
 }
 
 func (d *DockerClient) registryManifestComplete(ctx context.Context, client *http.Client, base, repo, reference string) backupRegistryVerdict {
