@@ -69,13 +69,15 @@ func (d *DockerClient) Destroy(ctx context.Context, containerId string) error {
 			RemoveVolumes: true,
 		})
 		if err == nil {
-			go func() {
-				containerShortId := ct.ID[:12]
-				err := d.netRulesManager.DeleteNetworkRules(containerShortId)
-				if err != nil {
-					d.logger.ErrorContext(ctx, "Failed to delete sandbox network settings", "error", err)
-				}
-			}()
+			if d.netRulesManager != nil {
+				go func() {
+					containerShortId := ct.ID[:12]
+					err := d.netRulesManager.DeleteNetworkRules(containerShortId)
+					if err != nil {
+						d.logger.ErrorContext(ctx, "Failed to delete sandbox network settings", "error", err)
+					}
+				}()
+			}
 
 			teardownLinkNetwork = true
 			return nil
@@ -113,13 +115,15 @@ func (d *DockerClient) Destroy(ctx context.Context, containerId string) error {
 		return err
 	}
 
-	go func() {
-		containerShortId := ct.ID[:12]
-		err := d.netRulesManager.DeleteNetworkRules(containerShortId)
-		if err != nil {
-			d.logger.ErrorContext(ctx, "Failed to delete sandbox network settings", "error", err)
-		}
-	}()
+	if d.netRulesManager != nil {
+		go func() {
+			containerShortId := ct.ID[:12]
+			err := d.netRulesManager.DeleteNetworkRules(containerShortId)
+			if err != nil {
+				d.logger.ErrorContext(ctx, "Failed to delete sandbox network settings", "error", err)
+			}
+		}()
+	}
 
 	teardownLinkNetwork = true
 	return nil

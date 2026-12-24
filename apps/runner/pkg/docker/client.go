@@ -237,4 +237,7 @@ type DockerClient struct {
 	mountKvmToAndroidSandbox     bool
 	pidsLimit                    int64
 	sandboxEnvDir                string
+	backupImageRemoveTimeout     time.Duration
+	backupImageLocks             map[string]*sync.Mutex
+	backupImageLocksMutex        sync.Mutex
 }
