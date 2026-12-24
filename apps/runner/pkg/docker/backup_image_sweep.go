@@ -58,6 +58,9 @@ func (d *DockerClient) StartBackupImageSweep(ctx context.Context) {
 		case <-first.C:
 			d.sweepBackupImages(ctx)
 		}
+		if d.backupImageSweepInterval <= 0 {
+			return
+		}
 		ticker := time.NewTicker(d.backupImageSweepInterval)
 		defer ticker.Stop()
 		for {

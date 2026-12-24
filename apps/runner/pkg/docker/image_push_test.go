@@ -192,6 +192,9 @@ func TestPushImageLogsWaitingOnce(t *testing.T) {
 	if got := strings.Count(log, "pushed after waiting for the registry"); got != 1 {
 		t.Errorf("wait-end log line appeared %d times, want 1", got)
 	}
+	if !strings.Contains(log, "Image pushed successfully") {
+		t.Errorf("the first-try success line must still be logged: %s", log)
+	}
 }
 
 func TestCreateBackupRetriedPushKeepsStateCompleted(t *testing.T) {

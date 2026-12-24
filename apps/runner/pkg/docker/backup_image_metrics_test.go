@@ -140,3 +140,18 @@ daytona_runner_backup_images{state="in_use"} 1
 		t.Errorf("the verdict of a sandbox whose image is gone must not stay in the map")
 	}
 }
+
+func TestSweepPrunesVerdictsOfGoneImages(t *testing.T) {
+	api := newFakeApiClient(t)
+	d, _ := newSweepClient(t, api)
+	d.backupImageVerdictsStore("12345678-1234-1234-1234-123456789012", "no_copy")
+
+	d.sweepBackupImages(context.Background())
+
+	d.backupImageLocksMutex.Lock()
+	_, stillThere := d.backupImageRegistryVerdicts["12345678-1234-1234-1234-123456789012"]
+	d.backupImageLocksMutex.Unlock()
+	if stillThere {
+		t.Error("the verdict of a sandbox whose image is gone must be pruned")
+	}
+}
