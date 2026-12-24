@@ -204,3 +204,33 @@ func TestDestroyReturnsWhileRemovalStillRuns(t *testing.T) {
 	finish()
 	waitForResult(t, func() bool { return !api.imagePresent(testBackupRef) }, "image removal after unblock")
 }
+
+func TestDestroyJudgesBackupImageOfAlreadyDestroyedSandbox(t *testing.T) {
+	reg := newTestRegistry(t)
+	reg.setRepo("daytona/backup-"+testSandboxId, &testRegistryRepo{deleted: true})
+	ref := sweepBackupRef(reg, testSandboxId, newestTag)
+	api := newFakeApiClient(t)
+	ct := stoppedContainer(ref)
+	ct.State.Status = container.StateDead
+	api.addContainer(testSandboxId, ct)
+	api.addImage(ref, 4096, ref)
+	d, buf := newTestDockerClient(t, api)
+	d.backupImageRegistryTimeout = 300 * time.Millisecond
+
+	if err := d.Destroy(context.Background(), testSandboxId); err != nil {
+		t.Fatalf("Destroy failed: %v", err)
+	}
+
+	waitForResult(t, func() bool {
+		return strings.Contains(buf.String(), "used by a container again")
+	}, "the already-destroyed path to judge the backup image")
+
+	api.mu.Lock()
+	delete(api.containers, testSandboxId)
+	api.mu.Unlock()
+	d.sweepBackupImages(context.Background())
+
+	if api.imagePresent(ref) {
+		t.Errorf("once no container holds it, the image must go at the next sweep")
+	}
+}

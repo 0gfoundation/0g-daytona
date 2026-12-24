@@ -17,8 +17,6 @@ import (
 	"github.com/docker/docker/api/types/image"
 )
 
-const backupImageSweepFirstDelay = 5 * time.Minute
-
 const registryManifestAccept = "application/vnd.docker.distribution.manifest.v2+json," +
 	"application/vnd.docker.distribution.manifest.list.v2+json," +
 	"application/vnd.oci.image.manifest.v1+json," +
@@ -47,8 +45,12 @@ func (d *DockerClient) StartBackupImageSweep(ctx context.Context) {
 	if d.backupImageSweepInterval <= 0 {
 		return
 	}
+	firstDelay := d.backupImageSweepFirstDelay
+	if firstDelay <= 0 {
+		firstDelay = 5 * time.Minute
+	}
 	go func() {
-		first := time.NewTimer(backupImageSweepFirstDelay)
+		first := time.NewTimer(firstDelay)
 		defer first.Stop()
 		select {
 		case <-ctx.Done():

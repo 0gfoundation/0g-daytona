@@ -255,3 +255,44 @@ func TestSweepCountsOnlyActuallyRemovedImages(t *testing.T) {
 		t.Errorf("log must count only the removed image's bytes: %s", log)
 	}
 }
+
+func TestStartBackupImageSweepSweepsOnSchedule(t *testing.T) {
+	reg := newTestRegistry(t)
+	reg.setRepo("daytona/backup-"+testSandboxId, &testRegistryRepo{deleted: true})
+	api := newFakeApiClient(t)
+	ref := sweepBackupRef(reg, testSandboxId, newestTag)
+	api.addImage(ref, 2048, ref)
+	d, buf := newSweepClient(t, api)
+	d.backupImageSweepInterval = 50 * time.Millisecond
+	d.backupImageSweepFirstDelay = 20 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.StartBackupImageSweep(ctx)
+
+	waitForResult(t, func() bool { return !api.imagePresent(ref) }, "first scheduled sweep")
+	waitForResult(t, func() bool {
+		return strings.Count(buf.String(), "Backup image sweep finished") >= 2
+	}, "second scheduled sweep")
+}
+
+func TestStartBackupImageSweepDisabled(t *testing.T) {
+	api := newFakeApiClient(t)
+	ref := testBackupRef
+	api.addImage(ref, 2048, ref)
+	d, buf := newSweepClient(t, api)
+	d.backupImageSweepInterval = 0
+	d.backupImageSweepFirstDelay = 10 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.StartBackupImageSweep(ctx)
+
+	time.Sleep(100 * time.Millisecond)
+	if buf.String() != "" {
+		t.Errorf("a disabled sweep must do nothing, log: %s", buf.String())
+	}
+	if !api.imagePresent(ref) {
+		t.Errorf("a disabled sweep must not remove images")
+	}
+}

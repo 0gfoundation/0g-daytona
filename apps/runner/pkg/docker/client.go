@@ -275,6 +275,7 @@ type DockerClient struct {
 	sandboxEnvDir                string
 	backupImageRemoveTimeout     time.Duration
 	backupImageSweepInterval     time.Duration
+	backupImageSweepFirstDelay   time.Duration
 	backupImageRegistryTimeout   time.Duration
 	pushRetryInterval            time.Duration
 	pushRetryBudget              time.Duration
