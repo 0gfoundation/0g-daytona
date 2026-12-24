@@ -4,9 +4,9 @@
 package docker
 
 import (
-	"bytes"
 	"context"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,14 +15,32 @@ import (
 	"github.com/docker/docker/client"
 )
 
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
+}
+
 const testSandboxId = "0d0a1b2c-3d4e-5f60-7a89-bcdef0123456"
 
 const testBackupRef = "registry:6000/daytona/backup-" + testSandboxId + ":20260101-120000"
 
-func newTestDockerClient(t *testing.T, api client.APIClient) (*DockerClient, *bytes.Buffer) {
+func newTestDockerClient(t *testing.T, api client.APIClient) (*DockerClient, *syncBuffer) {
 	t.Helper()
-	var buf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	buf := &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	d := &DockerClient{
 		apiClient:       api,
 		backupInfoCache: cache.NewBackupInfoCache(context.Background(), time.Hour),
@@ -31,7 +49,7 @@ func newTestDockerClient(t *testing.T, api client.APIClient) (*DockerClient, *by
 	}
 	d.backupImageRemoveTimeout = 2 * time.Second
 	d.backupTimeoutMin = 60
-	return d, &buf
+	return d, buf
 }
 
 func waitForResult(t *testing.T, check func() bool, what string) {

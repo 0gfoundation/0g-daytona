@@ -129,6 +129,7 @@ func TestDestroyKeepsBackupImageOfOtherSandbox(t *testing.T) {
 	if err := d.Destroy(context.Background(), testSandboxId); err != nil {
 		t.Fatalf("Destroy failed: %v", err)
 	}
+	d.removeBackupImageAfterContainerGone(testSandboxId, otherRef)
 
 	calls, _ := api.imageRemoveCalls(otherRef)
 	if calls != 0 {

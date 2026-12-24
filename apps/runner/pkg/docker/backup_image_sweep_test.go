@@ -4,7 +4,6 @@
 package docker
 
 import (
-	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -19,7 +18,7 @@ const newestTag = "20260102-090000"
 
 const olderTag = "20260101-090000"
 
-func newSweepClient(t *testing.T, api *fakeApiClient) (*DockerClient, *bytes.Buffer) {
+func newSweepClient(t *testing.T, api *fakeApiClient) (*DockerClient, *syncBuffer) {
 	d, buf := newTestDockerClient(t, api)
 	d.backupImageRegistryTimeout = 300 * time.Millisecond
 	return d, buf
