@@ -256,6 +256,10 @@ type DockerClient struct {
 	backupImageSweepInterval     time.Duration
 	backupImageRegistryTimeout   time.Duration
 	backupImageSweepOnce         bool
+	pushRetryInterval            time.Duration
+	pushRetryBudget              time.Duration
+	pullRetryInterval            time.Duration
+	pullRetryBudget              time.Duration
 	backupImageRegistryVerdicts  map[string]string
 	backupImageLocks             map[string]*sync.Mutex
 	backupImageLocksMutex        sync.Mutex

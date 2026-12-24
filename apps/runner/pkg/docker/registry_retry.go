@@ -1,0 +1,12 @@
+// Copyright 2025 Daytona Platforms Inc.
+// SPDX-License-Identifier: AGPL-3.0
+
+package docker
+
+func isRegistryNotNow(err error) bool {
+	return false
+}
+
+func isRegistryUnreachable(err error) bool {
+	return false
+}
