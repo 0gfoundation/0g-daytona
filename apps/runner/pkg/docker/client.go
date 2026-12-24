@@ -48,7 +48,8 @@ type DockerClientConfig struct {
 	GpuEnabled                   bool
 	MountKvmToAndroidSandbox     bool
 	// 0G: limit on each sandbox's processes and threads; 0 leaves it unset.
-	PidsLimit int64
+	PidsLimit                int64
+	BackupImageRemoveTimeout time.Duration
 	// 0G: directory of the per-sandbox environment directories mounted at
 	// sandboxusage.EnvMountPath; "" mounts none.
 	SandboxEnvDir string
@@ -75,6 +76,10 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 	if config.AndroidBootTimeoutSec <= 0 {
 		logger.Warn("Invalid android boot timeout value. Using default value of 300 seconds")
 		config.AndroidBootTimeoutSec = 300
+	}
+
+	if config.BackupImageRemoveTimeout <= 0 {
+		config.BackupImageRemoveTimeout = 10 * time.Minute
 	}
 
 	if config.BackupTimeoutMin <= 0 {

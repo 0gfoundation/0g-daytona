@@ -138,6 +138,13 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 		return "", "", err
 	}
 
+	releaseBackupImageLock := d.acquireBackupImageLockCtx(ctx, sandboxDto.Id)
+	defer func() {
+		if releaseBackupImageLock != nil {
+			releaseBackupImageLock()
+		}
+	}()
+
 	image, err := d.PullImage(ctx, sandboxDto.Snapshot, sandboxDto.Registry, &sandboxDto.Id)
 	if err != nil {
 		return "", "", err

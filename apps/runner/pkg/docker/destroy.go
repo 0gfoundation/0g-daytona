@@ -40,6 +40,13 @@ func (d *DockerClient) Destroy(ctx context.Context, containerId string) error {
 		}
 	}()
 
+	backupImageGone := ""
+	defer func() {
+		if backupImageGone != "" {
+			go d.removeBackupImageAfterContainerGone(containerId, backupImageGone)
+		}
+	}()
+
 	// Cancel a backup if it's already in progress
 	backup_context, ok := backup_context_map.Get(containerId)
 	if ok {
@@ -56,9 +63,17 @@ func (d *DockerClient) Destroy(ctx context.Context, containerId string) error {
 	}
 
 	// Ignore err because we want to destroy the container even if it exited
+	var backupImageRef string
+	if ct.Config != nil {
+		backupImageRef = ct.Config.Image
+	}
+
 	state, _ := d.getSandboxState(ct)
 	if state == enums.SandboxStateDestroyed || state == enums.SandboxStateDestroying {
 		d.logger.DebugContext(ctx, "Sandbox is already destroyed or destroying", "containerId", containerId)
+		if backupImageRef != "" {
+			backupImageGone = backupImageRef
+		}
 		teardownLinkNetwork = true
 		return nil
 	}
@@ -69,6 +84,7 @@ func (d *DockerClient) Destroy(ctx context.Context, containerId string) error {
 			RemoveVolumes: true,
 		})
 		if err == nil {
+			backupImageGone = backupImageRef
 			if d.netRulesManager != nil {
 				go func() {
 					containerShortId := ct.ID[:12]
@@ -85,6 +101,7 @@ func (d *DockerClient) Destroy(ctx context.Context, containerId string) error {
 
 		// Handle not found case
 		if errdefs.IsNotFound(err) {
+			backupImageGone = backupImageRef
 			teardownLinkNetwork = true
 			return nil
 		}
@@ -109,11 +126,14 @@ func (d *DockerClient) Destroy(ctx context.Context, containerId string) error {
 	if err != nil {
 		// Handle NotFound error case
 		if errdefs.IsNotFound(err) {
+			backupImageGone = backupImageRef
 			teardownLinkNetwork = true
 			return nil
 		}
 		return err
 	}
+
+	backupImageGone = backupImageRef
 
 	if d.netRulesManager != nil {
 		go func() {

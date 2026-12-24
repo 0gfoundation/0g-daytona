@@ -39,7 +39,7 @@ func stoppedContainer(imageRef string) container.InspectResponse {
 
 func TestCreateBackupPushRefusedForGoodLeavesNoImage(t *testing.T) {
 	api := newFakeApiClient(t)
-	api.addContainer(testSandboxId, stoppedContainer(testBackupRef))
+	api.addContainer(testSandboxId, stoppedContainer("registry:6000/daytona/daytona-snap:latest"))
 	d, _ := newTestDockerClient(t, api)
 	api.setPushScript(testBackupRef, []error{errdefs.Forbidden(errors.New("denied: requested access to the resource is denied"))})
 
@@ -55,7 +55,7 @@ func TestCreateBackupPushRefusedForGoodLeavesNoImage(t *testing.T) {
 
 func TestCreateBackupPushCancelledLeavesNoImage(t *testing.T) {
 	api := newFakeApiClient(t)
-	api.addContainer(testSandboxId, stoppedContainer(testBackupRef))
+	api.addContainer(testSandboxId, stoppedContainer("registry:6000/daytona/daytona-snap:latest"))
 	d, _ := newTestDockerClient(t, api)
 	api.setPushScript(testBackupRef, []error{context.Canceled})
 

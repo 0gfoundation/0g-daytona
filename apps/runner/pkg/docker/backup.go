@@ -76,7 +76,23 @@ func (d *DockerClient) createBackup(containerId string, backupDto dto.CreateBack
 		d.logger.DebugContext(ctx, "Failed to update backup info", "error", cacheErr)
 	}
 
+	releaseLock := d.acquireBackupImageLockCtx(ctx, containerId)
+	committed := false
+	defer func() {
+		if committed {
+			removeCtx, cancelRemove := context.WithTimeout(context.Background(), d.backupImageRemoveTimeout)
+			defer cancelRemove()
+			if err := d.removeBackupImageLocked(removeCtx, containerId, backupDto.Snapshot); err != nil {
+				d.logger.ErrorContext(removeCtx, "Error removing committed backup image", "image", backupDto.Snapshot, "error", err)
+			}
+		}
+		if releaseLock != nil {
+			releaseLock()
+		}
+	}()
+
 	err := d.commitContainer(ctx, containerId, backupDto.Snapshot, d.backupDataLabel(ctx, containerId))
+	committed = true
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			cacheErr := d.backupInfoCache.SetBackupState(ctx, containerId, enums.BackupStateNone, backupDto.Snapshot, nil)
@@ -146,12 +162,6 @@ func (d *DockerClient) createBackup(containerId string, backupDto dto.CreateBack
 	}
 
 	d.logger.InfoContext(ctx, "Backup created successfully", "snapshot", backupDto.Snapshot, "containerId", containerId)
-
-	err = d.RemoveImage(ctx, backupDto.Snapshot, true)
-	if err != nil {
-		d.logger.ErrorContext(ctx, "Error removing image", "image", backupDto.Snapshot, "error", err)
-		// Don't set backup to failed because the image is already pushed
-	}
 
 	return nil
 }

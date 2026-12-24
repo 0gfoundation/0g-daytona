@@ -76,40 +76,59 @@ func (d *DockerClient) backupImageLock(sandboxId string) *sync.Mutex {
 }
 
 func (d *DockerClient) acquireBackupImageLock(sandboxId string, wait time.Duration) func() {
+	return d.acquireBackupImageLockCtx(context.Background(), sandboxId)
+}
+
+func (d *DockerClient) acquireBackupImageLockCtx(ctx context.Context, sandboxId string) func() {
 	mu := d.backupImageLock(sandboxId)
-	locked := mu.TryLock()
-	if !locked && wait > 0 {
-		deadline := time.NewTimer(wait)
-		defer deadline.Stop()
-		locked = func() bool {
-			for !mu.TryLock() {
-				select {
-				case <-deadline.C:
-					return false
-				case <-time.After(50 * time.Millisecond):
-				}
+	if mu.TryLock() {
+		return mu.Unlock
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if mu.TryLock() {
+				return mu.Unlock
 			}
-			return true
-		}()
+		}
 	}
-	if !locked {
-		return nil
-	}
-	return mu.Unlock
 }
 
 func (d *DockerClient) holdBackupImageLockForTest(sandboxId string) func() {
-	return d.acquireBackupImageLock(sandboxId, 5*time.Second)
+	return d.acquireBackupImageLock(sandboxId, 0)
 }
 
 func (d *DockerClient) removeBackupImage(ctx context.Context, sandboxId, imageRef string) error {
-	release := d.acquireBackupImageLock(sandboxId, d.backupImageRemoveTimeout)
+	release := d.acquireBackupImageLockCtx(ctx, sandboxId)
 	if release == nil {
 		return errLockTimeout(sandboxId)
 	}
 	defer release()
-	if _, err := d.ContainerInspect(ctx, sandboxId); err == nil {
-		return nil
+	return d.removeBackupImageLocked(ctx, sandboxId, imageRef)
+}
+
+func (d *DockerClient) removeBackupImageLocked(ctx context.Context, sandboxId, imageRef string) error {
+	if ct, err := d.ContainerInspect(ctx, sandboxId); err == nil {
+		if ct.Config != nil && ct.Config.Image == imageRef {
+			d.logger.InfoContext(ctx, "Backup image is used by a container again, keeping it", "sandboxId", sandboxId, "image", imageRef)
+			return nil
+		}
 	}
 	return d.RemoveImage(ctx, imageRef, false)
+}
+
+func (d *DockerClient) removeBackupImageAfterContainerGone(sandboxId, imageRef string) {
+	backupSandbox, ok := backupImageSandboxId(imageRef)
+	if !ok || backupSandbox != sandboxId {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), d.backupImageRemoveTimeout)
+	defer cancel()
+	if err := d.removeBackupImage(ctx, sandboxId, imageRef); err != nil {
+		d.logger.WarnContext(ctx, "Failed to remove the backup image of a destroyed sandbox", "sandboxId", sandboxId, "image", imageRef, "error", err)
+	}
 }
