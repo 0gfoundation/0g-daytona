@@ -111,7 +111,12 @@ func (d *DockerClient) removeBackupImageAfterContainerGone(sandboxId, imageRef s
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), d.backupImageRemoveTimeout)
 	defer cancel()
-	if _, err := d.removeBackupImage(ctx, sandboxId, imageRef); err != nil {
+	removed, err := d.removeBackupImage(ctx, sandboxId, imageRef)
+	if err != nil {
 		d.logger.WarnContext(ctx, "Failed to remove the backup image of a destroyed sandbox", "sandboxId", sandboxId, "image", imageRef, "error", err)
+	}
+	if removed {
+		d.backupImageVerdictsStore(sandboxId, "")
+		d.refreshBackupImageGauges(ctx)
 	}
 }

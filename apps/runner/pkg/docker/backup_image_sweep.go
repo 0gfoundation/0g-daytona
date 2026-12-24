@@ -145,6 +145,8 @@ func (d *DockerClient) sweepBackupImages(ctx context.Context) {
 		lock.Unlock()
 	}
 
+	d.refreshBackupImageGauges(ctx)
+
 	d.logger.InfoContext(ctx, "Backup image sweep finished",
 		"lookedAt", stats.lookedAt,
 		"removed", stats.removed,
