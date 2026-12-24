@@ -50,6 +50,7 @@ type DockerClientConfig struct {
 	// 0G: limit on each sandbox's processes and threads; 0 leaves it unset.
 	PidsLimit                int64
 	BackupImageRemoveTimeout time.Duration
+	BackupImageSweepInterval time.Duration
 	// 0G: directory of the per-sandbox environment directories mounted at
 	// sandboxusage.EnvMountPath; "" mounts none.
 	SandboxEnvDir string
@@ -243,6 +244,10 @@ type DockerClient struct {
 	pidsLimit                    int64
 	sandboxEnvDir                string
 	backupImageRemoveTimeout     time.Duration
+	backupImageSweepInterval     time.Duration
+	backupImageRegistryTimeout   time.Duration
+	backupImageSweepOnce         bool
+	backupImageRegistryVerdicts  map[string]string
 	backupImageLocks             map[string]*sync.Mutex
 	backupImageLocksMutex        sync.Mutex
 }

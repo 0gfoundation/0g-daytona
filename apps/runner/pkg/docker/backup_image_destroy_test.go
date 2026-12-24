@@ -25,12 +25,18 @@ func backupTestBackupDto() dto.CreateBackupDTO {
 }
 
 func stoppedContainer(imageRef string) container.InspectResponse {
+	ct := runningContainer(imageRef)
+	ct.State.Status = container.StateExited
+	ct.State.ExitCode = 0
+	return ct
+}
+
+func runningContainer(imageRef string) container.InspectResponse {
 	return container.InspectResponse{
 		ContainerJSONBase: &container.ContainerJSONBase{
 			ID: testSandboxId,
 			State: &container.State{
-				Status:   container.StateExited,
-				ExitCode: 0,
+				Status: container.StateRunning,
 			},
 		},
 		Config: &container.Config{Image: imageRef},

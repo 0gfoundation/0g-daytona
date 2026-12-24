@@ -49,7 +49,6 @@ type fakeApiClient struct {
 	nextPushErrs   map[string]*pushScript
 	nextPullErr    map[string][]error
 	removeBlock    map[string]chan struct{}
-	containerList  []container.Summary
 	pullCalls      int
 	pushCalls      map[string]int
 	defaultPullErr error
@@ -145,14 +144,25 @@ func (f *fakeApiClient) ContainerList(ctx context.Context, options container.Lis
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	result := []container.Summary{}
-	if options.All {
-		result = append(result, f.containerList...)
-		return result, nil
-	}
-	for _, c := range f.containerList {
-		if c.State == "running" {
-			result = append(result, c)
+	for id, ct := range f.containers {
+		if ct.inspect.Config == nil {
+			continue
 		}
+		state := "exited"
+		if ct.inspect.State != nil {
+			switch ct.inspect.State.Status {
+			case container.StateRunning:
+				state = "running"
+			case container.StateCreated:
+				state = "created"
+			}
+		}
+		result = append(result, container.Summary{
+			ID:      id,
+			ImageID: "sha256:" + ct.inspect.Config.Image,
+			Image:   ct.inspect.Config.Image,
+			State:   state,
+		})
 	}
 	return result, nil
 }
@@ -295,11 +305,6 @@ func (f *fakeApiClient) ImageRemove(ctx context.Context, ref string, options ima
 func (f *fakeApiClient) imageInUseLocked(ref string) bool {
 	for _, ct := range f.containers {
 		if ct.inspect.Config != nil && ct.inspect.Config.Image == ref {
-			return true
-		}
-	}
-	for _, s := range f.containerList {
-		if s.ImageID == "sha256:"+ref || s.Image == ref {
 			return true
 		}
 	}
