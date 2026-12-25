@@ -48,7 +48,14 @@ type DockerClientConfig struct {
 	GpuEnabled                   bool
 	MountKvmToAndroidSandbox     bool
 	// 0G: limit on each sandbox's processes and threads; 0 leaves it unset.
-	PidsLimit int64
+	PidsLimit                  int64
+	BackupImageRemoveTimeout   time.Duration
+	BackupImageSweepInterval   time.Duration
+	BackupImageRegistryTimeout time.Duration
+	PushRetryInterval          time.Duration
+	PushRetryBudget            time.Duration
+	PullRetryInterval          time.Duration
+	PullRetryBudget            time.Duration
 	// 0G: directory of the per-sandbox environment directories mounted at
 	// sandboxusage.EnvMountPath; "" mounts none.
 	SandboxEnvDir string
@@ -75,6 +82,27 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 	if config.AndroidBootTimeoutSec <= 0 {
 		logger.Warn("Invalid android boot timeout value. Using default value of 300 seconds")
 		config.AndroidBootTimeoutSec = 300
+	}
+
+	if config.BackupImageRemoveTimeout <= 0 {
+		config.BackupImageRemoveTimeout = 10 * time.Minute
+	}
+
+	if config.BackupImageRegistryTimeout <= 0 {
+		config.BackupImageRegistryTimeout = 10 * time.Second
+	}
+
+	if config.PushRetryInterval <= 0 {
+		config.PushRetryInterval = 15 * time.Second
+	}
+	if config.PushRetryBudget <= 0 {
+		config.PushRetryBudget = 15 * time.Minute
+	}
+	if config.PullRetryInterval <= 0 {
+		config.PullRetryInterval = 2 * time.Second
+	}
+	if config.PullRetryBudget <= 0 {
+		config.PullRetryBudget = 30 * time.Second
 	}
 
 	if config.BackupTimeoutMin <= 0 {
@@ -176,6 +204,14 @@ func NewDockerClient(ctx context.Context, config DockerClientConfig) (*DockerCli
 		mountKvmToAndroidSandbox:     config.MountKvmToAndroidSandbox,
 		pidsLimit:                    config.PidsLimit,
 		sandboxEnvDir:                config.SandboxEnvDir,
+		backupImageRemoveTimeout:     config.BackupImageRemoveTimeout,
+		backupImageSweepInterval:     config.BackupImageSweepInterval,
+		backupImageRegistryTimeout:   config.BackupImageRegistryTimeout,
+		pushRetryInterval:            config.PushRetryInterval,
+		pushRetryBudget:              config.PushRetryBudget,
+		pullRetryInterval:            config.PullRetryInterval,
+		pullRetryBudget:              config.PullRetryBudget,
+		backupImageLocks:             map[string]*sync.Mutex{},
 	}, nil
 }
 
@@ -237,4 +273,15 @@ type DockerClient struct {
 	mountKvmToAndroidSandbox     bool
 	pidsLimit                    int64
 	sandboxEnvDir                string
+	backupImageRemoveTimeout     time.Duration
+	backupImageSweepInterval     time.Duration
+	backupImageSweepFirstDelay   time.Duration
+	backupImageRegistryTimeout   time.Duration
+	pushRetryInterval            time.Duration
+	pushRetryBudget              time.Duration
+	pullRetryInterval            time.Duration
+	pullRetryBudget              time.Duration
+	backupImageRegistryVerdicts  map[string]string
+	backupImageLocks             map[string]*sync.Mutex
+	backupImageLocksMutex        sync.Mutex
 }

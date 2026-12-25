@@ -74,6 +74,8 @@ type Config struct {
 	SandboxLayerScanTriggerMiB uint64        `envconfig:"SANDBOX_LAYER_SCAN_TRIGGER_MIB" default:"2048"`
 	// 0G: each sandbox sees its own limits and use, read-only, at /run/0g/environment.json. Empty turns it off.
 	SandboxEnvDir string `envconfig:"SANDBOX_ENV_DIR" default:"/var/lib/daytona-runner/sandbox-env"`
+	// 0G: how often the runner sweeps leftover backup images that no container uses; 0 switches the sweep off (0g-sandbox#168).
+	BackupImageSweepInterval time.Duration `envconfig:"BACKUP_IMAGE_SWEEP_INTERVAL" default:"24h"`
 }
 
 var DEFAULT_API_PORT int = 8080
@@ -96,6 +98,10 @@ func GetConfig() (*Config, error) {
 	err = validate.Struct(config)
 	if err != nil {
 		return nil, err
+	}
+
+	if d := config.BackupImageSweepInterval; d != 0 && d < 10*time.Minute {
+		return nil, fmt.Errorf("BACKUP_IMAGE_SWEEP_INTERVAL must be 0 or at least 10m, got %s", d)
 	}
 
 	// 0G: bind-mounted into sandboxes by path. Docker reads a source that is
