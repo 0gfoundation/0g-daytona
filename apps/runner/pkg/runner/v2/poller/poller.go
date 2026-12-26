@@ -13,14 +13,28 @@ import (
 
 	apiclient "github.com/daytonaio/daytona/libs/api-client-go"
 	runnerapiclient "github.com/daytonaio/runner/pkg/apiclient"
-	"github.com/daytonaio/runner/pkg/runner/v2/executor"
 )
+
+const (
+	// retryDelay is the pause after the API could not be asked.
+	retryDelay = 5 * time.Second
+
+	// maxRefusedLists is how many times the API may answer the question for interrupted jobs
+	// with an error before the runner goes on without them. While the API does not answer at
+	// all, the runner keeps asking: polling would not work either.
+	maxRefusedLists = 12
+)
+
+// JobExecutor carries out a job and reports its outcome to the API.
+type JobExecutor interface {
+	Execute(ctx context.Context, job *apiclient.Job)
+}
 
 type PollerServiceConfig struct {
 	PollTimeout time.Duration
 	PollLimit   int
 	Logger      *slog.Logger
-	Executor    *executor.Executor
+	Executor    JobExecutor
 }
 
 // Service handles job polling from the API
@@ -28,7 +42,8 @@ type Service struct {
 	log         *slog.Logger
 	pollTimeout time.Duration
 	pollLimit   int
-	executor    *executor.Executor
+	retryDelay  time.Duration
+	executor    JobExecutor
 	client      *apiclient.APIClient
 }
 
@@ -43,27 +58,15 @@ func NewService(cfg *PollerServiceConfig) (*Service, error) {
 		log:         cfg.Logger.With(slog.String("component", "poller")),
 		pollTimeout: cfg.PollTimeout,
 		pollLimit:   cfg.PollLimit,
+		retryDelay:  retryDelay,
 		executor:    cfg.Executor,
 		client:      apiClient,
 	}, nil
 }
 
-// Start begins the job polling loop
+// Start takes up the jobs that an earlier run of this runner did not finish, then polls for new ones
 func (s *Service) Start(ctx context.Context) {
-	inProgressJobs, _, err := s.client.JobsAPI.ListJobs(ctx).Status(apiclient.JOBSTATUS_IN_PROGRESS).Execute()
-	if err != nil {
-		// Only log error
-		s.log.WarnContext(ctx, "Failed to fetch IN_PROGRESS jobs", "error", err)
-	} else {
-		if inProgressJobs != nil && len(inProgressJobs.Items) > 0 {
-			s.log.InfoContext(ctx, "Found IN_PROGRESS jobs", "count", len(inProgressJobs.Items))
-			for _, job := range inProgressJobs.Items {
-				go s.executor.Execute(ctx, &job)
-			}
-		} else {
-			s.log.InfoContext(ctx, "No IN_PROGRESS jobs found")
-		}
-	}
+	s.resumeInterruptedJobs(ctx)
 
 	s.log.InfoContext(ctx, "Starting job poller")
 
@@ -78,7 +81,7 @@ func (s *Service) Start(ctx context.Context) {
 			if err != nil {
 				s.log.ErrorContext(ctx, "Failed to poll jobs", "error", err)
 				// Wait a bit before retrying on error
-				time.Sleep(5 * time.Second)
+				s.wait(ctx)
 				continue
 			}
 
@@ -91,6 +94,68 @@ func (s *Service) Start(ctx context.Context) {
 				}
 			}
 		}
+	}
+}
+
+// resumeInterruptedJobs executes the jobs that were in progress when this runner was stopped.
+//
+// The API hands a job out once and nobody else works on it, so a job that is not taken up here
+// blocks its sandbox until the API gives up on it (10 to 120 minutes). When a whole machine
+// starts, the runner is up before the API, so one try is not enough.
+//
+// Polling begins only afterwards: a job polled in the meantime is in progress too and would be
+// executed twice.
+func (s *Service) resumeInterruptedJobs(ctx context.Context) {
+	for refused := 0; ctx.Err() == nil; {
+		jobs, answered, err := s.listInterruptedJobs(ctx)
+		if err == nil {
+			if len(jobs) == 0 {
+				s.log.InfoContext(ctx, "No IN_PROGRESS jobs found")
+				return
+			}
+			s.log.InfoContext(ctx, "Found IN_PROGRESS jobs", "count", len(jobs))
+			for _, job := range jobs {
+				go s.executor.Execute(ctx, &job)
+			}
+			return
+		}
+
+		if answered {
+			refused++
+		}
+		if refused >= maxRefusedLists {
+			s.log.ErrorContext(ctx, "Failed to fetch IN_PROGRESS jobs, going on without them", "error", err)
+			return
+		}
+
+		s.log.WarnContext(ctx, "Failed to fetch IN_PROGRESS jobs, asking again", "error", err)
+		s.wait(ctx)
+	}
+}
+
+// listInterruptedJobs returns every job of this runner that is in progress. All pages are read
+// before the first job is executed, because each job that ends moves the pages. answered tells
+// whether the API was there when an error is returned.
+func (s *Service) listInterruptedJobs(ctx context.Context) (jobs []apiclient.Job, answered bool, err error) {
+	for page := float32(1); ; page++ {
+		list, resp, err := s.client.JobsAPI.ListJobs(ctx).Status(apiclient.JOBSTATUS_IN_PROGRESS).Page(page).Execute()
+		if err != nil {
+			return nil, resp != nil, err
+		}
+		if list == nil || len(list.Items) == 0 {
+			return jobs, true, nil
+		}
+		jobs = append(jobs, list.Items...)
+		if page >= list.TotalPages {
+			return jobs, true, nil
+		}
+	}
+}
+
+func (s *Service) wait(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(s.retryDelay):
 	}
 }
 

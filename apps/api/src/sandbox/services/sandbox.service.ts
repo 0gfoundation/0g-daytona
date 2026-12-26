@@ -3120,6 +3120,12 @@ export class SandboxService {
       updateData.name = Sandbox.getSoftDeleteName(sandbox.name)
     }
 
+    // The container stopped by itself, so the last backup lacks what was written since. The archive takes any
+    // complete backup and removes the container: as after a stop, a new one has to be made first.
+    if (newState === SandboxState.STOPPED) {
+      Object.assign(updateData, Sandbox.getBackupStateUpdate(sandbox, BackupState.NONE))
+    }
+
     await this.sandboxRepository.updateWhere(sandbox.id, {
       updateData,
       whereCondition: { pending: false, state: oldState, desiredState: oldDesiredState },

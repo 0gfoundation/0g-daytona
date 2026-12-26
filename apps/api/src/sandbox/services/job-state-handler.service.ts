@@ -19,6 +19,7 @@ import { Job } from '../entities/job.entity'
 import { BackupState } from '../enums/backup-state.enum'
 import { SandboxDesiredState } from '../enums/sandbox-desired-state.enum'
 import { sanitizeSandboxError } from '../utils/sanitize-error.util'
+import { isContainerGoneError } from '../constants/errors-for-recovery'
 import { OrganizationUsageService } from '../../organization/services/organization-usage.service'
 import { SandboxRepository } from '../repositories/sandbox.repository'
 import { Sandbox } from '../entities/sandbox.entity'
@@ -45,6 +46,18 @@ export class JobStateHandlerService {
     @InjectRepository(Runner)
     private readonly runnerRepository: Repository<Runner>,
   ) {}
+
+  /**
+   * Whether the backup of a sandbox that does not run holds all that it had when it last ran.
+   * The backup state is reset whenever a container stops, asked or not, so a complete one was made afterwards.
+   */
+  private canBeRestored(sandbox: Sandbox): boolean {
+    return (
+      sandbox.backupState === BackupState.COMPLETED &&
+      Boolean(sandbox.backupSnapshot) &&
+      Boolean(sandbox.backupRegistryId)
+    )
+  }
 
   private async runnerIsDraining(sandbox: Sandbox): Promise<boolean> {
     if (!sandbox.runnerId) return false
@@ -198,11 +211,24 @@ export class JobStateHandlerService {
           updateData.daemonVersion = metadata.daemonVersion
         }
       } else if (job.status === JobStatus.FAILED) {
-        this.logger.error(`START_SANDBOX job ${job.id} failed for sandbox ${sandboxId}: ${job.errorMessage}`)
-        updateData.state = SandboxState.ERROR
         const { recoverable, errorReason } = sanitizeSandboxError(job.errorMessage)
-        updateData.errorReason = errorReason || 'Failed to start sandbox'
-        updateData.recoverable = recoverable
+        if (
+          sandbox.state !== SandboxState.STARTED &&
+          isContainerGoneError(errorReason, sandboxId) &&
+          this.canBeRestored(sandbox)
+        ) {
+          this.logger.warn(
+            `START_SANDBOX job ${job.id} found no container for sandbox ${sandboxId}. Its backup is complete, so it is restored from there.`,
+          )
+          // ARCHIVED with desired state STARTED: the sync loop restores the sandbox from its backup.
+          updateData.state = SandboxState.ARCHIVED
+          updateData.errorReason = null
+        } else {
+          this.logger.error(`START_SANDBOX job ${job.id} failed for sandbox ${sandboxId}: ${job.errorMessage}`)
+          updateData.state = SandboxState.ERROR
+          updateData.errorReason = errorReason || 'Failed to start sandbox'
+          updateData.recoverable = recoverable
+        }
       }
 
       await this.sandboxRepository.update(sandboxId, { updateData, entity: sandbox })
@@ -289,6 +315,19 @@ export class JobStateHandlerService {
             `DESTROY_SANDBOX job ${job.id} failed during archiving for sandbox ${sandboxId}: ${job.errorMessage}. Marking as ARCHIVED since backup is complete.`,
           )
         }
+        updateData.state = SandboxState.ARCHIVED
+        updateData.errorReason = null
+      } else if (
+        sandbox.desiredState === SandboxDesiredState.STARTED &&
+        [SandboxState.STOPPED, SandboxState.ARCHIVING].includes(sandbox.state) &&
+        sandbox.runnerId === job.runnerId &&
+        this.canBeRestored(sandbox)
+      ) {
+        // The sandbox was asked to start while it was being archived. Its container is gone from the
+        // runner, so it has to come back from the backup, as every archived sandbox does.
+        this.logger.debug(
+          `DESTROY_SANDBOX job ${job.id} ended after sandbox ${sandboxId} was asked to start, marking it as ARCHIVED so that it is restored`,
+        )
         updateData.state = SandboxState.ARCHIVED
         updateData.errorReason = null
       } else {
@@ -469,6 +508,15 @@ export class JobStateHandlerService {
       if (jobSnapshot && sandbox.backupSnapshot && jobSnapshot !== sandbox.backupSnapshot) {
         this.logger.warn(
           `Ignoring stale backup ${job.status} for sandbox ${sandboxId}: job snapshot ${jobSnapshot} does not match DB snapshot ${sandbox.backupSnapshot}`,
+        )
+        return
+      }
+
+      // The container stopped while it was being backed up, so this backup may lack its last writes.
+      // The next one is made of the stopped container.
+      if (sandbox.backupState === BackupState.NONE) {
+        this.logger.warn(
+          `Ignoring backup ${job.status} for sandbox ${sandboxId}: the backup state was reset while job ${job.id} ran`,
         )
         return
       }

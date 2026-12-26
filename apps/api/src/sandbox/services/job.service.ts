@@ -37,6 +37,7 @@ const JOB_STALE_TIMEOUT_MINUTES: Partial<Record<JobType, number>> = {
 @Injectable()
 export class JobService {
   private readonly logger = new Logger(JobService.name)
+  private readonly startedAt = Date.now()
   private readonly REDIS_JOB_QUEUE_PREFIX = 'runner:jobs:'
 
   constructor(
@@ -415,6 +416,12 @@ export class JobService {
 
       for (const [timeoutMinutes, jobTypes] of timeoutGroups) {
         const threshold = new Date(Date.now() - timeoutMinutes * 60 * 1000)
+
+        // No runner could report while the API was away, so that time does not count. After an outage the
+        // runner takes its jobs up again (see resumeInterruptedJobs in the runner's poller).
+        if (this.startedAt > threshold.getTime()) {
+          continue
+        }
 
         const staleJobs = await this.jobRepository.find({
           where: {
