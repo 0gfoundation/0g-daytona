@@ -21,9 +21,17 @@ Released together with AgentDNA 0.7.0 and version 0.4.0 of the sandbox provider:
 - A start that waits, for its runner or for the registry, can be stopped and deleted
   (#27).
 - The runner takes up the jobs it had not finished once the API answers, and reports
-  a result until the API has taken it. An interrupted job no longer blocks its
-  sandbox (#27).
+  a result until the API has taken it. No job goes to a runner that has gone while it
+  waited for one. An interrupted job no longer blocks its sandbox (#27).
 - A start that fails leaves nothing running (#27).
+- `BLOCKED_EGRESS_CIDRS` on the runner: the networks no sandbox may open a connection
+  to. The runner sets the rules itself, before its first job and after every restart,
+  puts back what others change, closes its own ports to the sandboxes too, and does not
+  start when it cannot. Unset, nothing changes (#27).
+- A request reaches a sandbox with the caller's own headers only, and a redirect a
+  sandbox answers with goes back to the caller. An upload that asks first
+  (`Expect: 100-continue`, as curl does with a large file) is no longer refused (#27).
+- A runner that died is back within seconds (#27).
 - A sandbox's backup image goes from the machine together with its container. What
   older versions left behind is removed once a day: `BACKUP_IMAGE_SWEEP_INTERVAL`,
   24h unless set, 0 = off. A backup that meets a read-only or restarting registry
@@ -40,6 +48,15 @@ Released together with AgentDNA 0.7.0 and version 0.4.0 of the sandbox provider:
    database migration.
 3. `SNAPSHOT_DEACTIVATION_ENABLED` is unset, `true` or `false`. Any other value stops the
    API at its start.
+4. With `BLOCKED_EGRESS_CIDRS` set on the runner, a container of your own that keeps such
+   rules in the runner's network can go. Name every network the sandboxes are to stay out
+   of, the machine's own address too when it is a public one. Sandboxes that are linked
+   with each other do not reach each other while `172.16.0.0/12` is on the list. Set
+   `INTER_SANDBOX_NETWORK_ENABLED=false` beside it: neighbours on one bridge are kept
+   apart by that.
+5. Where sandboxes ran with the Daytona daemon, that is without
+   `USE_SNAPSHOT_ENTRYPOINT=true`: once the API and the runner both run this version, give
+   the API's admin key and the runner's key new values.
 
 ## v0.189.0-0g.3 (2026-11-25)
 
