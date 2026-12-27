@@ -23,7 +23,7 @@ import (
 	common_errors "github.com/daytonaio/common-go/pkg/errors"
 )
 
-func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxDTO) (string, string, error) {
+func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxDTO) (_ string, _ string, failure error) {
 	defer timer.Timer()()
 
 	startTime := time.Now()
@@ -69,6 +69,12 @@ func (d *DockerClient) Create(ctx context.Context, sandboxDto dto.CreateSandboxD
 	}
 
 	if state == enums.SandboxStateStarted || state == enums.SandboxStateStarting {
+		defer func() {
+			if failure != nil {
+				d.stopAfterFailedStart(ctx, sandboxDto.Id, failure)
+			}
+		}()
+
 		c, err := d.ContainerInspect(ctx, sandboxDto.Id)
 		if err != nil {
 			return "", "", err

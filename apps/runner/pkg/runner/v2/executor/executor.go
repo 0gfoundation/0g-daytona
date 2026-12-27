@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -18,11 +19,16 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/daytonaio/common-go/pkg/utils"
 	apiclient "github.com/daytonaio/daytona/libs/api-client-go"
 	"github.com/daytonaio/runner/internal/metrics"
 	runnerapiclient "github.com/daytonaio/runner/pkg/apiclient"
 	"github.com/daytonaio/runner/pkg/docker"
+)
+
+const (
+	// firstReportDelay is the pause before a job's result is reported again. It doubles up to maxReportDelay.
+	firstReportDelay = 200 * time.Millisecond
+	maxReportDelay   = 10 * time.Second
 )
 
 type ExecutorConfig struct {
@@ -169,7 +175,9 @@ func (e *Executor) executeJob(ctx context.Context, job *apiclient.Job) (any, err
 	return resultMetadata, err
 }
 
-// updateJobStatus reports job completion status to the API
+// updateJobStatus reports job completion status to the API. It goes on until the API has taken the
+// status or refuses it: nobody else knows how the job ended, and without its result the API lists
+// the sandbox as errored, whatever the container does.
 func (e *Executor) updateJobStatus(ctx context.Context, jobID string, status apiclient.JobStatus, resultMetadata any, errorMessage *string) error {
 	// Create a span for the API call - otelhttp will create a child span for the HTTP request
 	tracer := otel.Tracer("runner")
@@ -199,21 +207,28 @@ func (e *Executor) updateJobStatus(ctx context.Context, jobID string, status api
 		updateStatus.SetResultMetadata(string(resultMetadataJSON))
 	}
 
-	err := utils.RetryWithExponentialBackoff(
-		ctx,
-		fmt.Sprintf("update job %s status to %s", jobID, status),
-		utils.DEFAULT_MAX_RETRIES,
-		utils.DEFAULT_BASE_DELAY,
-		utils.DEFAULT_MAX_DELAY,
-		func() error {
-			req := e.client.JobsAPI.UpdateJobStatus(ctx, jobID).UpdateJobStatus(*updateStatus)
-			_, httpResp, err := req.Execute()
-			if err != nil && httpResp != nil && httpResp.StatusCode >= http.StatusBadRequest && httpResp.StatusCode < http.StatusInternalServerError {
-				return &utils.NonRetryableError{Err: fmt.Errorf("HTTP %d: %w", httpResp.StatusCode, err)}
-			}
-			return err
-		},
-	)
+	var err error
+	for attempt, delay := 1, firstReportDelay; ; attempt, delay = attempt+1, min(2*delay, maxReportDelay) {
+		var httpResp *http.Response
+		_, httpResp, err = e.client.JobsAPI.UpdateJobStatus(ctx, jobID).UpdateJobStatus(*updateStatus).Execute()
+		if err == nil {
+			break
+		}
+		if refusesReport(httpResp) {
+			err = fmt.Errorf("HTTP %d: %w", httpResp.StatusCode, err)
+			break
+		}
+
+		e.log.WarnContext(ctx, "Failed to report a job's status, reporting it again",
+			"job_id", jobID, "status", status, "attempt", attempt, "retry_delay", delay, "error", err)
+		select {
+		case <-time.After(delay):
+			continue
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
+		break
+	}
 
 	if err != nil {
 		span.RecordError(err)
@@ -222,6 +237,19 @@ func (e *Executor) updateJobStatus(ctx context.Context, jobID string, status api
 	}
 
 	return err
+}
+
+// refusesReport tells whether an answer of the API is about the report itself, so that sending it again is of no use:
+// the job is not known, belongs to another runner or has ended otherwise.
+func refusesReport(resp *http.Response) bool {
+	if resp == nil {
+		return false
+	}
+	switch resp.StatusCode {
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusConflict, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
 }
 
 // parsePayload is a helper to parse job payload into a specific type

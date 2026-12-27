@@ -37,9 +37,11 @@ describe('JobService.handleStaleJobs', () => {
       findOne: async () => job,
       save: async (changed: Job) => Object.assign(job, changed, { updatedAt: new Date() }),
     }
-    const service = new JobService(jobs as never, {} as never, { handleJobCompletion: async () => undefined } as never)
+    const handled: JobStatus[] = []
+    const handleJobCompletion = async (ended: Job) => void handled.push(ended.status)
+    const service = new JobService(jobs as never, {} as never, { handleJobCompletion } as never)
     Object.assign(service, { logger: { debug: jest.fn(), warn: jest.fn(), error: jest.fn() } })
-    return { service, job }
+    return { service, job, handled }
   }
 
   it.each([
@@ -61,4 +63,37 @@ describe('JobService.handleStaleJobs', () => {
       errorMessage: `Job timed out - no update received for ${minutes} minutes`,
     })
   })
+
+  it.each([JobType.CREATE_SANDBOX, JobType.START_SANDBOX, JobType.STOP_SANDBOX, JobType.DESTROY_SANDBOX])(
+    'takes the result of a %s job that a runner ended after it was given up',
+    async (type) => {
+      const { service, job, handled } = startedApi(type)
+      jest.setSystemTime(START + 60 * MINUTE)
+      await service.handleStaleJobs()
+      await service.updateJobStatus('job-1', JobStatus.COMPLETED)
+      expect(job).toMatchObject({ status: JobStatus.COMPLETED, errorMessage: null })
+      expect(handled).toEqual([JobStatus.FAILED, JobStatus.COMPLETED])
+    },
+  )
+
+  it('does not take back a failure that the runner had reported', async () => {
+    const { service, job, handled } = startedApi(JobType.START_SANDBOX)
+    await service.updateJobStatus('job-1', JobStatus.FAILED, 'no space left on device')
+    await expect(service.updateJobStatus('job-1', JobStatus.COMPLETED)).rejects.toThrow('Invalid job status transition')
+    expect(job).toMatchObject({ status: JobStatus.FAILED, errorMessage: 'no space left on device' })
+    expect(handled).toEqual([JobStatus.FAILED])
+  })
+
+  it.each([JobType.CREATE_BACKUP, JobType.RESIZE_SANDBOX, JobType.SNAPSHOT_SANDBOX, JobType.FORK_SANDBOX])(
+    'does not take a late result of a %s job, whose sandbox has gone on without it',
+    async (type) => {
+      const { service, job } = startedApi(type)
+      jest.setSystemTime(START + 180 * MINUTE)
+      await service.handleStaleJobs()
+      await expect(service.updateJobStatus('job-1', JobStatus.COMPLETED)).rejects.toThrow(
+        'Invalid job status transition',
+      )
+      expect(job.status).toBe(JobStatus.FAILED)
+    },
+  )
 })

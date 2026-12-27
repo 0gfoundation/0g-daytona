@@ -34,6 +34,19 @@ const JOB_STALE_TIMEOUT_MINUTES: Partial<Record<JobType, number>> = {
   [JobType.CREATE_SANDBOX]: 30,
 }
 
+const TIMED_OUT = 'Job timed out'
+
+/**
+ * 0G: jobs whose result still counts when the runner ends them after they were given up. The sandbox is in error
+ * until then, while its container already is what the job was to make of it.
+ */
+const JOBS_WITH_LATE_RESULT: JobType[] = [
+  JobType.CREATE_SANDBOX,
+  JobType.START_SANDBOX,
+  JobType.STOP_SANDBOX,
+  JobType.DESTROY_SANDBOX,
+]
+
 @Injectable()
 export class JobService {
   private readonly logger = new Logger(JobService.name)
@@ -245,11 +258,15 @@ export class JobService {
       throw new NotFoundException(`Job with ID ${jobId} not found`)
     }
 
-    if (!this.isValidStatusTransition(job.status, status)) {
+    const isLateResult = this.isLateResult(job, status)
+    if (!isLateResult && !this.isValidStatusTransition(job.status, status)) {
       throw new ConflictException(`Invalid job status transition from ${job.status} to ${status} for job ${jobId}`)
     }
 
     job.status = status
+    if (isLateResult) {
+      job.errorMessage = null
+    }
     if (errorMessage) {
       job.errorMessage = truncateErrorMessage(errorMessage)
     }
@@ -392,6 +409,15 @@ export class JobService {
     return allowedTransitions[currentStatus]?.includes(newStatus) ?? false
   }
 
+  private isLateResult(job: Job, status: JobStatus): boolean {
+    return (
+      job.status === JobStatus.FAILED &&
+      status === JobStatus.COMPLETED &&
+      JOBS_WITH_LATE_RESULT.includes(job.type) &&
+      Boolean(job.errorMessage?.startsWith(TIMED_OUT))
+    )
+  }
+
   private getRunnerQueueKey(runnerId: string): string {
     return `${this.REDIS_JOB_QUEUE_PREFIX}${runnerId}`
   }
@@ -443,7 +469,7 @@ export class JobService {
             await this.updateJobStatus(
               job.id,
               JobStatus.FAILED,
-              `Job timed out - no update received for ${timeoutMinutes} minutes`,
+              `${TIMED_OUT} - no update received for ${timeoutMinutes} minutes`,
             )
 
             this.logger.warn(

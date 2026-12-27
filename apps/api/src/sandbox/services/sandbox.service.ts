@@ -14,7 +14,7 @@ import {
   HttpStatus,
 } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Not, Repository, LessThan, In, JsonContains, FindOptionsWhere, ILike } from 'typeorm'
+import { Not, Repository, LessThan, In, IsNull, JsonContains, FindOptionsWhere, ILike } from 'typeorm'
 import { Sandbox } from '../entities/sandbox.entity'
 import { SandboxFork } from '../entities/sandbox-fork.entity'
 import { CreateSandboxDto } from '../dto/create-sandbox.dto'
@@ -42,6 +42,9 @@ import { EventEmitter2, OnEvent } from '@nestjs/event-emitter'
 import { WarmPoolEvents } from '../constants/warmpool-events.constants'
 import { WarmPoolTopUpRequested } from '../events/warmpool-topup-requested.event'
 import { Runner } from '../entities/runner.entity'
+import { Job } from '../entities/job.entity'
+import { JobType } from '../enums/job-type.enum'
+import { ResourceType } from '../enums/resource-type.enum'
 import { Organization } from '../../organization/entities/organization.entity'
 import { SandboxEvents } from '../constants/sandbox-events.constants'
 import { isApiRecoverableError } from '../constants/errors-for-recovery'
@@ -155,6 +158,8 @@ export class SandboxService {
     private readonly sandboxForkRepository: Repository<SandboxFork>,
     @Inject(SANDBOX_SEARCH_ADAPTER)
     private readonly sandboxSearchAdapter: SandboxSearchAdapter,
+    @InjectRepository(Job)
+    private readonly jobRepository: Repository<Job>,
   ) {}
 
   protected getLockKey(id: string): string {
@@ -164,6 +169,73 @@ export class SandboxService {
   private assertSandboxNotErrored(sandbox: Sandbox): void {
     if ([SandboxState.ERROR, SandboxState.BUILD_FAILED].includes(sandbox.state)) {
       throw new SandboxError('Sandbox is in an errored state')
+    }
+  }
+
+  // 0G: the state from which a sandbox in error is started again. Its files are still where they were: in its
+  // container as long as it has a runner, otherwise in its backup. Null when it is in neither place, or when it
+  // is being deleted.
+  private getStateToStartAgainFrom(sandbox: Sandbox): SandboxState | null {
+    if (sandbox.state !== SandboxState.ERROR || sandbox.desiredState === SandboxDesiredState.DESTROYED) {
+      return null
+    }
+    if (sandbox.runnerId) {
+      return SandboxState.STOPPED
+    }
+    const hasBackup =
+      sandbox.backupState === BackupState.COMPLETED && sandbox.backupSnapshot && sandbox.backupRegistryId
+    return hasBackup ? SandboxState.ARCHIVED : null
+  }
+
+  // 0G: whether the sandbox was asked to start and still lies where it was. It may wait there for its runner, for
+  // room on one, or for the registry, for as long as they are away.
+  private isWaitingToStart(sandbox: Sandbox): boolean {
+    return (
+      sandbox.desiredState === SandboxDesiredState.STARTED &&
+      [SandboxState.STOPPED, SandboxState.ARCHIVED, SandboxState.ARCHIVING].includes(sandbox.state)
+    )
+  }
+
+  // 0G: takes back a start that has not begun. The sandbox is then what it was before it was asked to start.
+  private async withdrawStart(sandbox: Sandbox): Promise<Sandbox> {
+    const withdraw = () =>
+      this.sandboxRepository.updateWhere(sandbox.id, {
+        updateData: {
+          desiredState:
+            sandbox.state === SandboxState.STOPPED ? SandboxDesiredState.STOPPED : SandboxDesiredState.ARCHIVED,
+        },
+        whereCondition: { state: sandbox.state, desiredState: SandboxDesiredState.STARTED },
+      })
+
+    // Without a runner, the sync loop writes the new state before it asks a runner to restore the sandbox, and that
+    // write fails once the start is withdrawn.
+    if (!sandbox.runnerId) {
+      return withdraw()
+    }
+
+    // With a runner, the job comes first: nobody may be between the two, and no job may be left from there.
+    const lockKey = getStateChangeLockKey(sandbox.id)
+    try {
+      await this.redisLockProvider.waitForLock(lockKey, 30, 10_000)
+    } catch {
+      throw new StateChangeInProgressError()
+    }
+
+    try {
+      const begun = await this.jobRepository.count({
+        where: {
+          resourceType: ResourceType.SANDBOX,
+          resourceId: sandbox.id,
+          type: In([JobType.START_SANDBOX, JobType.CREATE_SANDBOX, JobType.RECOVER_SANDBOX]),
+          completedAt: IsNull(),
+        },
+      })
+      if (begun > 0) {
+        throw new StateChangeInProgressError()
+      }
+      return await withdraw()
+    } finally {
+      await this.redisLockProvider.unlock(lockKey)
     }
   }
 
@@ -2023,9 +2095,10 @@ export class SandboxService {
   }
 
   async destroy(sandboxIdOrName: string, organizationId?: string): Promise<Sandbox> {
-    const sandbox = await this.findOneByIdOrName(sandboxIdOrName, organizationId)
+    let sandbox = await this.findOneByIdOrName(sandboxIdOrName, organizationId)
+    const waitsToStart = sandbox.pending && this.isWaitingToStart(sandbox)
 
-    if (sandbox.pending && sandbox.state !== SandboxState.PENDING_BUILD) {
+    if (sandbox.pending && sandbox.state !== SandboxState.PENDING_BUILD && !waitsToStart) {
       throw new StateChangeInProgressError()
     }
 
@@ -2038,6 +2111,10 @@ export class SandboxService {
       throw new BadRequestError(
         'Cannot delete sandbox which has active fork children. The forks must be deleted first.',
       )
+    }
+
+    if (waitsToStart) {
+      sandbox = await this.withdrawStart(sandbox)
     }
 
     const updateData = Sandbox.getSoftDeleteUpdate(sandbox)
@@ -2069,20 +2146,24 @@ export class SandboxService {
         return sandbox
       }
 
-      this.assertSandboxNotErrored(sandbox)
+      const startAgainFrom = this.getStateToStartAgainFrom(sandbox)
 
-      if (String(sandbox.state) !== String(sandbox.desiredState)) {
-        // Allow start of stopped | archived and archiving | archived sandboxes
-        if (
-          sandbox.desiredState !== SandboxDesiredState.ARCHIVED ||
-          (sandbox.state !== SandboxState.STOPPED && sandbox.state !== SandboxState.ARCHIVING)
-        ) {
-          throw new StateChangeInProgressError()
+      if (!startAgainFrom) {
+        this.assertSandboxNotErrored(sandbox)
+
+        if (String(sandbox.state) !== String(sandbox.desiredState)) {
+          // Allow start of stopped | archived and archiving | archived sandboxes
+          if (
+            sandbox.desiredState !== SandboxDesiredState.ARCHIVED ||
+            (sandbox.state !== SandboxState.STOPPED && sandbox.state !== SandboxState.ARCHIVING)
+          ) {
+            throw new StateChangeInProgressError()
+          }
         }
-      }
 
-      if (![SandboxState.STOPPED, SandboxState.ARCHIVED, SandboxState.ARCHIVING].includes(sandbox.state)) {
-        throw new SandboxError('Sandbox is not in valid state')
+        if (![SandboxState.STOPPED, SandboxState.ARCHIVED, SandboxState.ARCHIVING].includes(sandbox.state)) {
+          throw new SandboxError('Sandbox is not in valid state')
+        }
       }
 
       if (sandbox.pending) {
@@ -2121,6 +2202,7 @@ export class SandboxService {
         pending: true,
         desiredState: SandboxDesiredState.STARTED,
         authToken: nanoid(32).toLocaleLowerCase(),
+        ...(startAgainFrom && { state: startAgainFrom, errorReason: null, recoverable: false }),
       }
 
       const updatedSandbox = await this.sandboxRepository.updateWhere(sandbox.id, {
@@ -2149,6 +2231,10 @@ export class SandboxService {
     const sandbox = await this.findOneByIdOrName(sandboxIdOrName, organizationId)
 
     this.assertSandboxNotErrored(sandbox)
+
+    if (this.isWaitingToStart(sandbox)) {
+      return this.withdrawStart(sandbox)
+    }
 
     if (String(sandbox.state) !== String(sandbox.desiredState)) {
       throw new StateChangeInProgressError()
