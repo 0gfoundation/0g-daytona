@@ -81,7 +81,8 @@ func (d *DockerClient) waitForDaemonRunning(ctx context.Context, containerIP str
 
 	// Use a plain HTTP client for polling to avoid creating noisy trace spans for each failed retry
 	pollingClient := &http.Client{
-		Timeout: 1 * time.Second,
+		Timeout:       1 * time.Second,
+		CheckRedirect: noRedirect,
 	}
 
 	timeout := time.Duration(d.daemonStartTimeoutSec) * time.Second
@@ -115,8 +116,9 @@ func (d *DockerClient) waitForDaemonRunning(ctx context.Context, containerIP str
 			// Optimistically initialize the daemon in parallel while waiting for it to be ready, to save time.
 			// If initialization fails, log the error but do not fail the entire process, as the daemon is already running at this point.
 			otelClient := &http.Client{
-				Timeout:   1 * time.Second,
-				Transport: otelhttp.NewTransport(http.DefaultTransport),
+				Timeout:       1 * time.Second,
+				Transport:     otelhttp.NewTransport(http.DefaultTransport),
+				CheckRedirect: noRedirect,
 			}
 			go func() {
 				// Don't cancel context
@@ -131,6 +133,9 @@ func (d *DockerClient) waitForDaemonRunning(ctx context.Context, containerIP str
 		}
 	}
 }
+
+// noRedirect: what answers at the daemon's address runs in the sandbox, so the runner does not go where it points.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 type sandboxToken struct {
 	Token string `json:"token"`

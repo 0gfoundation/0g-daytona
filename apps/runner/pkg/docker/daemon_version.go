@@ -37,8 +37,9 @@ func (d *DockerClient) GetDaemonVersion(ctx context.Context, sandboxId string) (
 	}
 
 	client := &http.Client{
-		Timeout:   1 * time.Second,
-		Transport: otelhttp.NewTransport(http.DefaultTransport),
+		Timeout:       1 * time.Second,
+		Transport:     otelhttp.NewTransport(http.DefaultTransport),
+		CheckRedirect: noRedirect,
 	}
 
 	return d.getDaemonVersion(ctx, target, client)
