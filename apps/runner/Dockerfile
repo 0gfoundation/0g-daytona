@@ -78,4 +78,6 @@ RUN mkdir -p /etc/docker && echo '{"insecure-registries": ["registry:6000"]}' > 
 
 HEALTHCHECK CMD [ "curl", "-f", "http://localhost:3003/" ]
 
-ENTRYPOINT ["sh", "-c", "/usr/local/bin/dockerd-entrypoint.sh & daytona-runner"]
+# 0G: containerd's PID file outlives a runner that died, and dockerd does not start while some other process has that
+# number. Nothing of the former start is alive here, so the file goes first.
+ENTRYPOINT ["sh", "-c", "rm -f /run/docker/containerd/containerd.pid; /usr/local/bin/dockerd-entrypoint.sh & daytona-runner"]
