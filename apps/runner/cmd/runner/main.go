@@ -129,6 +129,18 @@ func run() int {
 	}
 	defer netRulesManager.Stop()
 
+	// 0G: before anything below can start a sandbox. Without these rules the runner does not run.
+	if cfg.BlockedEgressCIDRs != "" {
+		outside, err := config.GetOutboundInterface()
+		if err == nil {
+			err = netRulesManager.BlockEgress(cfg.BlockedEgressCIDRs, outside)
+		}
+		if err != nil {
+			logger.Error("Failed to keep sandboxes from private networks", "error", err)
+			return 2
+		}
+	}
+
 	daemonPath, err := daemon.WriteStaticBinary("daemon-amd64")
 	if err != nil {
 		logger.Error("Error writing daemon binary", "error", err)
