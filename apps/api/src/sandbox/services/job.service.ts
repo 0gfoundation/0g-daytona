@@ -247,6 +247,17 @@ export class JobService {
     return claimedJobs
   }
 
+  /** 0G: jobs that were claimed for a poll and never reached the runner wait for its next one. */
+  async releaseJobs(runnerId: string, jobs: Pick<JobDto, 'id'>[]): Promise<void> {
+    for (const { id } of jobs) {
+      await this.jobRepository.update(
+        { id, status: JobStatus.IN_PROGRESS },
+        { status: JobStatus.PENDING, startedAt: null },
+      )
+      await this.notifyRunner(runnerId, id)
+    }
+  }
+
   async updateJobStatus(
     jobId: string,
     status: JobStatus,

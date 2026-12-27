@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0
  */
 
-import { Controller, Get, Post, Body, Param, Query, UseGuards, Logger, Req, NotFoundException } from '@nestjs/common'
+import { Controller, Get, Post, Body, Param, Query, UseGuards, Logger, Res, NotFoundException } from '@nestjs/common'
 import { AuthenticatedRateLimitGuard } from '../../common/guards/authenticated-rate-limit.guard'
-import { Request } from 'express'
+import { Response } from 'express'
 import { ApiOAuth2, ApiTags, ApiOperation, ApiBearerAuth, ApiResponse, ApiParam, ApiQuery } from '@nestjs/swagger'
 import { RunnerAuthContextGuard } from '../guards/runner-auth-context.guard'
 import { RunnerAuthContext } from '../../common/interfaces/runner-auth-context.interface'
@@ -98,7 +98,7 @@ export class JobController {
     type: PollJobsResponseDto,
   })
   async pollJobs(
-    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
     @IsRunnerAuthContext() runnerContext: RunnerAuthContext,
     @Query('timeout') timeout?: number,
     @Query('limit') limit?: number,
@@ -108,13 +108,15 @@ export class JobController {
     const timeoutSeconds = timeout ? Math.min(Number(timeout), 60) : 30
     const limitNumber = limit ? Math.min(Number(limit), 100) : 10
 
-    // Create AbortSignal from request's 'close' event
+    // Create AbortSignal from the response's 'close' event. 0G: the request's own event comes as soon as the request is
+    // read, and never when the runner goes away while it waits.
     const abortController = new AbortController()
     const onClose = () => {
       this.logger.debug(`Runner ${runnerContext.runnerId} disconnected during polling, aborting`)
       abortController.abort()
     }
-    req.on('close', onClose)
+    res.on('close', onClose)
+    if (res.destroyed) onClose() // 0G: gone before this began, and then the event was earlier too
 
     try {
       const jobs = await this.jobService.pollJobs(
@@ -123,6 +125,11 @@ export class JobController {
         timeoutSeconds,
         abortController.signal,
       )
+      if (abortController.signal.aborted) {
+        // 0G: the runner went while its jobs were claimed. The next poll gets them.
+        await this.jobService.releaseJobs(runnerContext.runnerId, jobs)
+        return { jobs: [] }
+      }
       this.logger.debug(`Returning ${jobs.length} jobs to runner ${runnerContext.runnerId}`)
       return { jobs }
     } catch (error) {
@@ -133,7 +140,7 @@ export class JobController {
       this.logger.error(`Error polling jobs for runner ${runnerContext.runnerId}: ${error.message}`, error.stack)
       throw error
     } finally {
-      req.off('close', onClose)
+      res.off('close', onClose)
     }
   }
 
