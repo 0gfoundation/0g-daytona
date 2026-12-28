@@ -1,10 +1,13 @@
 # Changelog
 
-What 0G's fork changes on top of Daytona v0.189.0, one section per version, newest
-first. A change is written here in the pull request that brings it, and the heading
-loses `(unreleased)` when the version is tagged.
+What changes in 0G's runtime from version to version, newest first. A change is
+written here in the pull request that brings it, and the heading loses `(unreleased)`
+when the version is tagged.
 
-## v0.189.0-0g.4 (unreleased)
+The runtime began as a fork of Daytona v0.189.0. Since v1.0.0 it has version numbers
+of its own; before that a version had Daytona's number and a count of ours.
+
+## v1.0.0 (unreleased)
 
 A sandbox keeps its files through a restart of the machine, and one in `error` can be started again.
 
