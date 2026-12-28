@@ -12,9 +12,8 @@ of its own; before that a version had Daytona's number and a count of ours.
 A sandbox keeps its files through a restart of the machine, and one in `error` can be started again.
 
 Released together with AgentDNA 0.7.0 and version 0.4.0 of the sandbox provider:
-[0g-sandbox#190](https://github.com/0gfoundation/0g-sandbox/pull/190),
-[0g-agentic-id#339](https://github.com/0gfoundation/0g-agentic-id/pull/339) and
-[0g-agentic-id#331](https://github.com/0gfoundation/0g-agentic-id/pull/331).
+[0g-agentic-id#323](https://github.com/0gfoundation/0g-agentic-id/pull/323) and
+[0g-sandbox#190](https://github.com/0gfoundation/0g-sandbox/pull/190).
 
 - A sandbox whose container stopped by itself, as all of them do when the machine
   restarts, gets a new backup before it is archived. What it wrote last is no
