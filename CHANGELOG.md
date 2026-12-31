@@ -7,7 +7,7 @@ when the version is tagged.
 The runtime began as a fork of Daytona v0.189.0. Since v1.0.0 it has version numbers
 of its own; before that a version had Daytona's number and a count of ours.
 
-## v1.0.0 (unreleased)
+## v1.0.0
 
 A sandbox keeps its files through a restart of the machine, and one in `error` can be started again.
 
