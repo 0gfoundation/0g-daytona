@@ -105,7 +105,6 @@ import { CustomHeaders } from '../../common/constants/header.constants'
 import { OrganizationAuthContextGuard } from '../../organization/guards/organization-auth-context.guard'
 import { RequiredOrganizationResourcePermissions } from '../../organization/decorators/required-organization-resource-permissions.decorator'
 import { OrganizationResourcePermission } from '../../organization/enums/organization-resource-permission.enum'
-import followRedirects from 'follow-redirects'
 import { UploadFileDto } from '../dto/upload-file.dto'
 import { AuditAction } from '../../audit/enums/audit-action.enum'
 import { Audit, MASKED_AUDIT_VALUE, TypedRequest } from '../../audit/decorators/audit.decorator'
@@ -116,9 +115,6 @@ import { DownloadFilesDto } from '../dto/download-files.dto'
 import { SkipThrottle } from '@nestjs/throttler'
 import { AuthStrategy } from '../../auth/decorators/auth-strategy.decorator'
 import { AuthStrategyType } from '../../auth/enums/auth-strategy-type.enum'
-
-followRedirects.maxRedirects = 10
-followRedirects.maxBodyLength = 50 * 1024 * 1024
 
 type RunnerInfo = {
   apiKey: string
@@ -143,18 +139,15 @@ export class ToolboxController {
     ServerResponse<IncomingMessage>,
     NextFunction
   >
-  private readonly toolboxStreamProxy: RequestHandler<
-    RawBodyRequest<IncomingMessage>,
-    ServerResponse<IncomingMessage>,
-    NextFunction
-  >
 
   constructor(
     private readonly toolboxService: ToolboxService,
     @InjectRedis() private readonly redis: Redis,
   ) {
-    const commonProxyOptions: Options = {
+    const proxyOptions: Options = {
       router: async (req: RawBodyRequest<IncomingMessage>) => {
+        // 0G: Node has answered "Expect: 100-continue" itself, and http-proxy calls no proxyReq for a request with it.
+        delete req.headers.expect
         // eslint-disable-next-line no-useless-escape
         const sandboxId = req.url.match(/^\/api\/toolbox\/([^\/]+)\/toolbox/)?.[1]
         try {
@@ -206,6 +199,8 @@ export class ToolboxController {
           const runnerApiKey = req._runnerApiKey
 
           try {
+            // 0G: the caller's credentials are for this API, not for what runs in the sandbox.
+            proxyReq.removeHeader('Authorization')
             proxyReq.setHeader('X-Daytona-Authorization', `Bearer ${runnerApiKey}`)
           } catch {
             // Ignore error - headers are already set
@@ -219,15 +214,8 @@ export class ToolboxController {
       },
     }
 
-    this.toolboxProxy = createProxyMiddleware({
-      ...commonProxyOptions,
-      followRedirects: true,
-    })
-
-    this.toolboxStreamProxy = createProxyMiddleware({
-      ...commonProxyOptions,
-      followRedirects: false,
-    })
+    // 0G: a redirect comes from inside the sandbox. It goes back to the caller and is never followed here.
+    this.toolboxProxy = createProxyMiddleware({ ...proxyOptions, followRedirects: false })
   }
 
   private async getRunnerInfo(sandboxId: string): Promise<RunnerInfo> {
@@ -715,7 +703,7 @@ export class ToolboxController {
     @Res() res: ServerResponse<IncomingMessage>,
     @Next() next: NextFunction,
   ): Promise<void> {
-    return this.toolboxStreamProxy(req, res, next)
+    return this.toolboxProxy(req, res, next)
   }
 
   // Git operations

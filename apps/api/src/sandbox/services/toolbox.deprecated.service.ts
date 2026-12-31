@@ -37,7 +37,8 @@ export class ToolboxService {
     while (attempt <= maxRetries) {
       try {
         const headers: any = {
-          Authorization: `Bearer ${runner.apiKey}`,
+          // 0G: as the proxy sends it. A runner takes this header off, and an older one leaves Authorization on.
+          'X-Daytona-Authorization': `Bearer ${runner.apiKey}`,
         }
 
         // Only set Content-Type for requests with body data
@@ -52,6 +53,7 @@ export class ToolboxService {
           maxBodyLength: 209715200, // 200MB in bytes
           maxContentLength: 209715200, // 200MB in bytes
           timeout: 360000, // 360 seconds
+          maxRedirects: 0, // 0G: what answers runs in the sandbox, so a redirect is not followed
         }
 
         // Only add data if it's not an empty string or undefined

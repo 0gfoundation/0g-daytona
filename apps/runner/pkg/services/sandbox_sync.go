@@ -5,6 +5,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -56,6 +57,12 @@ func (s *SandboxSyncService) GetLocalContainerStates(ctx context.Context) (map[s
 
 		// Get the current state of this container
 		state, err := s.docker.GetSandboxState(ctx, sandboxId)
+		var ended *docker.EndedError
+		if errors.As(err, &ended) {
+			// It does not run, whatever its exit code says, and nobody else tells the API.
+			s.log.DebugContext(ctx, "Sandbox ended by itself", "sandboxId", sandboxId, "exitCode", ended.ExitCode)
+			state, err = enums.SandboxStateStopped, nil
+		}
 		if err != nil {
 			s.log.DebugContext(ctx, "Failed to get state for sandbox", "sandboxId", sandboxId, "error", err)
 			continue
@@ -104,14 +111,16 @@ func (s *SandboxSyncService) SyncSandboxState(ctx context.Context, sandboxId str
 }
 
 func (s *SandboxSyncService) PerformSync(ctx context.Context) error {
-	localStates, err := s.GetLocalContainerStates(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get local container states: %w", err)
-	}
-
+	// The API's list is read first. A sandbox whose start ends in between would else be compared with the
+	// container as it was before that start, and be reported as stopped while it runs.
 	remoteStates, err := s.GetRemoteSandboxStates(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get remote sandbox states: %w", err)
+	}
+
+	localStates, err := s.GetLocalContainerStates(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get local container states: %w", err)
 	}
 
 	// Compare states and sync differences

@@ -5,7 +5,7 @@
 
 import { Injectable, Logger, NotFoundException } from '@nestjs/common'
 import { SandboxRepository } from '../../repositories/sandbox.repository'
-import { RECOVERY_ERROR_SUBSTRINGS } from '../../constants/errors-for-recovery'
+import { isNotInRegistryError, RECOVERY_ERROR_SUBSTRINGS } from '../../constants/errors-for-recovery'
 import { Sandbox } from '../../entities/sandbox.entity'
 import { SandboxState } from '../../enums/sandbox-state.enum'
 import { DONT_SYNC_AGAIN, SandboxAction, SYNC_AGAIN, SyncState } from './sandbox.action'
@@ -811,6 +811,7 @@ export class SandboxStartAction extends SandboxAction {
 
     let validBackup: string | null = null
     let exists = false
+    let unanswered = false
 
     for (const existingBackup of existingBackups) {
       try {
@@ -831,7 +832,17 @@ export class SandboxStartAction extends SandboxAction {
         break
       } catch (error) {
         this.logger.error(`Failed to check if backup snapshot ${validBackup} exists in registry ${registry.id}:`, error)
+        // An older backup lacks what was written since. It is taken only when this one is known to be missing.
+        if (!isNotInRegistryError(error?.message)) {
+          unanswered = true
+          break
+        }
       }
+    }
+
+    if (unanswered && !isRecovery) {
+      // As without a runner: the sandbox waits, and the syncStates cron asks again.
+      return DONT_SYNC_AGAIN
     }
 
     const restoreBackupSnapshotRetryKey = `restore-backup-snapshot-retry-${sandbox.id}`

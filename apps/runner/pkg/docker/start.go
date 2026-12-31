@@ -14,12 +14,22 @@ import (
 	"github.com/daytonaio/runner/internal/sandboxusage"
 	"github.com/daytonaio/runner/pkg/api/dto"
 	"github.com/daytonaio/runner/pkg/common"
+	"github.com/daytonaio/runner/pkg/models/enums"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/strslice"
 )
 
-func (d *DockerClient) Start(ctx context.Context, containerId string, authToken *string, metadata map[string]string) (*container.InspectResponse, string, error) {
+// failedStartStopTimeout is how long the runner may take to stop a container whose start failed.
+const failedStartStopTimeout = time.Minute
+
+func (d *DockerClient) Start(ctx context.Context, containerId string, authToken *string, metadata map[string]string) (_ *container.InspectResponse, _ string, failure error) {
 	defer timer.Timer()()
+
+	defer func() {
+		if failure != nil {
+			d.stopAfterFailedStart(ctx, containerId, failure)
+		}
+	}()
 
 	// Cancel a backup if it's already in progress
 	backup_context, ok := backup_context_map.Get(containerId)
@@ -133,6 +143,25 @@ func (d *DockerClient) Start(ctx context.Context, containerId string, authToken 
 	}
 
 	return runningContainer, daemonVersion, nil
+}
+
+// stopAfterFailedStart stops a container whose start is about to be reported as failed. The API then
+// lists the sandbox as errored, so nobody else would stop it. A start that ended because ctx did is
+// not reported: the job is carried out again.
+func (d *DockerClient) stopAfterFailedStart(ctx context.Context, containerId string, cause error) {
+	if ctx.Err() != nil {
+		return
+	}
+	if state, err := d.GetSandboxState(ctx, containerId); err == nil && state != enums.SandboxStateStarted && state != enums.SandboxStateStarting {
+		return
+	}
+	d.logger.WarnContext(ctx, "Start failed, stopping the container", "containerId", containerId, "error", cause)
+
+	stopCtx, cancel := context.WithTimeout(ctx, failedStartStopTimeout)
+	defer cancel()
+	if err := d.Stop(stopCtx, containerId, false); err != nil {
+		d.logger.ErrorContext(ctx, "Failed to stop a container whose start failed", "containerId", containerId, "error", err)
+	}
 }
 
 func (d *DockerClient) waitForContainerRunning(ctx context.Context, containerId string) (*container.InspectResponse, error) {

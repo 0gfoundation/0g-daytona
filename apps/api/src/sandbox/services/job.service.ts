@@ -34,9 +34,23 @@ const JOB_STALE_TIMEOUT_MINUTES: Partial<Record<JobType, number>> = {
   [JobType.CREATE_SANDBOX]: 30,
 }
 
+const TIMED_OUT = 'Job timed out'
+
+/**
+ * 0G: jobs whose result still counts when the runner ends them after they were given up. The sandbox is in error
+ * until then, while its container already is what the job was to make of it.
+ */
+const JOBS_WITH_LATE_RESULT: JobType[] = [
+  JobType.CREATE_SANDBOX,
+  JobType.START_SANDBOX,
+  JobType.STOP_SANDBOX,
+  JobType.DESTROY_SANDBOX,
+]
+
 @Injectable()
 export class JobService {
   private readonly logger = new Logger(JobService.name)
+  private readonly startedAt = Date.now()
   private readonly REDIS_JOB_QUEUE_PREFIX = 'runner:jobs:'
 
   constructor(
@@ -233,6 +247,17 @@ export class JobService {
     return claimedJobs
   }
 
+  /** 0G: jobs that were claimed for a poll and never reached the runner wait for its next one. */
+  async releaseJobs(runnerId: string, jobs: Pick<JobDto, 'id'>[]): Promise<void> {
+    for (const { id } of jobs) {
+      await this.jobRepository.update(
+        { id, status: JobStatus.IN_PROGRESS },
+        { status: JobStatus.PENDING, startedAt: null },
+      )
+      await this.notifyRunner(runnerId, id)
+    }
+  }
+
   async updateJobStatus(
     jobId: string,
     status: JobStatus,
@@ -244,11 +269,15 @@ export class JobService {
       throw new NotFoundException(`Job with ID ${jobId} not found`)
     }
 
-    if (!this.isValidStatusTransition(job.status, status)) {
+    const isLateResult = this.isLateResult(job, status)
+    if (!isLateResult && !this.isValidStatusTransition(job.status, status)) {
       throw new ConflictException(`Invalid job status transition from ${job.status} to ${status} for job ${jobId}`)
     }
 
     job.status = status
+    if (isLateResult) {
+      job.errorMessage = null
+    }
     if (errorMessage) {
       job.errorMessage = truncateErrorMessage(errorMessage)
     }
@@ -391,6 +420,15 @@ export class JobService {
     return allowedTransitions[currentStatus]?.includes(newStatus) ?? false
   }
 
+  private isLateResult(job: Job, status: JobStatus): boolean {
+    return (
+      job.status === JobStatus.FAILED &&
+      status === JobStatus.COMPLETED &&
+      JOBS_WITH_LATE_RESULT.includes(job.type) &&
+      Boolean(job.errorMessage?.startsWith(TIMED_OUT))
+    )
+  }
+
   private getRunnerQueueKey(runnerId: string): string {
     return `${this.REDIS_JOB_QUEUE_PREFIX}${runnerId}`
   }
@@ -416,6 +454,12 @@ export class JobService {
       for (const [timeoutMinutes, jobTypes] of timeoutGroups) {
         const threshold = new Date(Date.now() - timeoutMinutes * 60 * 1000)
 
+        // No runner could report while the API was away, so that time does not count. After an outage the
+        // runner takes its jobs up again (see resumeInterruptedJobs in the runner's poller).
+        if (this.startedAt > threshold.getTime()) {
+          continue
+        }
+
         const staleJobs = await this.jobRepository.find({
           where: {
             status: JobStatus.IN_PROGRESS,
@@ -436,7 +480,7 @@ export class JobService {
             await this.updateJobStatus(
               job.id,
               JobStatus.FAILED,
-              `Job timed out - no update received for ${timeoutMinutes} minutes`,
+              `${TIMED_OUT} - no update received for ${timeoutMinutes} minutes`,
             )
 
             this.logger.warn(

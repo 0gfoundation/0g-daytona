@@ -76,6 +76,9 @@ type Config struct {
 	SandboxEnvDir string `envconfig:"SANDBOX_ENV_DIR" default:"/var/lib/daytona-runner/sandbox-env"`
 	// 0G: how often the runner sweeps leftover backup images that no container uses; 0 switches the sweep off (0g-sandbox#168).
 	BackupImageSweepInterval time.Duration `envconfig:"BACKUP_IMAGE_SWEEP_INTERVAL" default:"24h"`
+	// 0G: the networks no sandbox may open a connection to, as CIDRs, comma-separated. With it a sandbox does not reach
+	// the runner either. Empty leaves both open.
+	BlockedEgressCIDRs string `envconfig:"BLOCKED_EGRESS_CIDRS"`
 }
 
 var DEFAULT_API_PORT int = 8080
@@ -222,6 +225,27 @@ func GetBuildLogFilePath(snapshotRef string) (string, error) {
 	}
 
 	return logPath, nil
+}
+
+// 0G: GetOutboundInterface returns the name of the default route's network interface
+func GetOutboundInterface() (string, error) {
+	routes, err := netlink.RouteList(nil, netlink.FAMILY_V4)
+	if err != nil {
+		return "", fmt.Errorf("failed to list routes: %w", err)
+	}
+
+	for _, route := range routes {
+		if route.Dst == nil || route.Dst.IP.Equal(net.IPv4zero) {
+			link, err := netlink.LinkByIndex(route.LinkIndex)
+			if err != nil {
+				return "", fmt.Errorf("failed to get link: %w", err)
+			}
+
+			return link.Attrs().Name, nil
+		}
+	}
+
+	return "", fmt.Errorf("no default route found")
 }
 
 // getOutboundIP returns the IP address of the default route's network interface

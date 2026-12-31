@@ -14,6 +14,16 @@ import (
 	common_errors "github.com/daytonaio/common-go/pkg/errors"
 )
 
+// EndedError tells that the container of a sandbox is not running any more and that its exit code stands for a failure.
+type EndedError struct {
+	ExitCode int
+	Reason   string
+}
+
+func (e *EndedError) Error() string {
+	return fmt.Sprintf("sandbox exited with code %d, reason: %s", e.ExitCode, e.Reason)
+}
+
 func (d *DockerClient) GetSandboxState(ctx context.Context, sandboxId string) (enums.SandboxState, error) {
 	if sandboxId == "" {
 		return enums.SandboxStateUnknown, nil
@@ -59,7 +69,7 @@ func (d *DockerClient) getSandboxState(ct *container.InspectResponse) (enums.San
 		if ct.State.ExitCode == 0 || ct.State.ExitCode == 137 || ct.State.ExitCode == 143 || ct.State.ExitCode == 255 {
 			return enums.SandboxStateStopped, nil
 		}
-		return enums.SandboxStateError, fmt.Errorf("sandbox exited with code %d, reason: %s", ct.State.ExitCode, ct.State.Error)
+		return enums.SandboxStateError, &EndedError{ExitCode: ct.State.ExitCode, Reason: ct.State.Error}
 
 	case container.StateDead:
 		return enums.SandboxStateDestroyed, nil

@@ -18,6 +18,9 @@ func AuthMiddleware(apiToken string) gin.HandlerFunc {
 		authHeader := ctx.GetHeader(constants.DAYTONA_AUTHORIZATION_HEADER)
 		if authHeader == "" {
 			authHeader = ctx.GetHeader(constants.AUTHORIZATION_HEADER)
+			// 0G: here it is the runner's own key, which ends here. Beside the other header it is the caller's
+			// own and goes on into the sandbox.
+			ctx.Request.Header.Del(constants.AUTHORIZATION_HEADER)
 		}
 
 		ctx.Request.Header.Del(constants.DAYTONA_AUTHORIZATION_HEADER)
